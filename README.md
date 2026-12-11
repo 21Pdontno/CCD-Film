@@ -5,6 +5,12 @@
 
 <p align="center"><strong>English</strong> · <a href="README_CN.md">简体中文</a> &nbsp; | &nbsp; <a href="#gallery">Sample gallery</a> · <a href="#workflow">Quick start</a> · <a href="#build">Build</a></p>
 
+## A darkroom for the ride home
+
+CCD-Film is an Android photo editor for people who shoot with a digital camera. Plug the card into your phone after a walk, pick a frame and try a film stock before the pictures leave your hands. Development runs locally and saves a new JPEG to your gallery. You can start from a camera RAW file or give an existing JPEG the same film, paper and framing treatment.
+
+The **Camera** tab handles browsing and development. Open **Frames** to mount a photo and position it inside the border. **Profile** holds your favourite stocks and papers, custom LUT import and export preferences.
+
 <a name="gallery"></a>
 
 ## Sample gallery
@@ -40,6 +46,34 @@ Compare the standard scan with nine print profiles. Keep the stock and exposure 
 ![Built-in film canisters](docs/images/canisters_gallery.png)
 
 </details>
+
+### Import from a phone, card or camera
+
+| Source | How to open it |
+| --- | --- |
+| A photo already on your phone | Open a RAW file or JPEG through the system file picker. |
+| SD card in a USB reader | Grant USB access in Camera. Direct reading supports compatible FAT32 devices. If Android mounts the card itself, select its `DCIM` folder in the system picker. |
+| Camera connected by cable | The app can browse photos over PTP/MTP. Availability depends on the camera’s USB mode, phone and cable. A card reader is another option. |
+
+If you shoot RAW+JPEG pairs, enable the RAW preference in Profile. The editor uses a smaller preview while you compare looks and returns to the source file for full-resolution development on export.
+
+### Work with light, grain and paper
+
+Pick a stock for the base colour, then adjust exposure, warmth and tint. For a night scene, compare halation at the edges of signs and use bloom to soften bright areas. Grain amount and size have separate controls. With a monochrome stock, try a yellow, orange, red or green filter to change how colours separate into greys.
+
+| Starting image | Stock and print profile to try | What to compare |
+| --- | --- | --- |
+| Window-light portrait | Portra 400 → Standard, then Portra Endura | Keep exposure fixed and compare skin tones and highlights. |
+| Street after dark | CineStill 800T → Vision 2383 | Watch the glow around signs and the separation in the shadows. |
+| Monochrome still life | Tri-X 400 → Ilford Warmtone FB | Follow the tones from paper white to shadow and check grain in the midtones. |
+
+## Frame and export
+
+**Finish a single print.** Open Frames to try a gallery border with EXIF, an instant-photo mount, Polaroid 600, a sprocket-edged 35mm strip or a slide mount. Drag and pinch to position the subject, then choose whether to include lettering or a date stamp.
+
+**Give a shoot a consistent look.** Select photos in the camera browser or export the whole set. Preview a sample and choose one stock, print profile, frame and date-stamp setting for the batch. Other development adjustments use their defaults. The app reports how many images were saved. On Android 10 and later, you can name a subfolder under `Pictures/CCD-Film`.
+
+**Choose what travels with the picture.** JPEG quality ranges from 75 to 100. Preserving EXIF can copy GPS coordinates when the source contains them. To share a photo without its shooting location, turn off EXIF preservation before exporting. Writing the film name is a separate setting.
 
 <a name="build"></a>
 
