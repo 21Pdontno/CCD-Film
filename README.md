@@ -68,8 +68,8 @@ All comparisons below are rendered **100% directly by CCD-Film's C++17 optical e
 </p>
 
 - **Portrait (`Kodak Portra 400 × Portra Endura`)**: Softens clinical digital skin tones into warm, creamy editorial highlights with natural shadow latitude.
-- **Street Night (`CineStill 800T × Vision 2383`)**: Deep tungsten teal shadows paired with authentic linear red halation glowing around neon signs and wet pavement reflections.
-- **Landscape (`Fujifilm Velvia 100 × Fuji Crystal Archive`)**: Rich reversal-slide saturation and crisp alpine color separation across alpenglow peaks and glacial water.
+- **Night Café (`CineStill 800T × Vision 2383`)**: Deep tungsten teal shadows paired with authentic linear red halation glowing around storefront neon and warm interior lights.
+- **Afternoon Park (`Fujifilm Pro 400H × Fuji Crystal Archive`)**: Airy Japanese pastel greens and gentle afternoon sunlight roll-off across everyday park shadows.
 - **Still Life (`Kodak Tri-X 400 × Ilford Warmtone FB`)**: Transforms everyday light into a gallery-grade warm-tone silver-gelatin baryta print with tactile grain.
 
 ---
