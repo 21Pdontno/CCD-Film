@@ -1,6 +1,4 @@
-<p align="center"><img src="docs/images/darkroom-cover.jpg" width="100%" alt="A silver compact camera beside flower prints and a phone displaying the same photograph"></p>
-
-<h1 align="center">CCD-Film</h1>
+<h1 align="center"><img src="docs/images/darkroom-cover.jpg" width="100%" alt="CCD-Film"></h1>
 
 <p align="center"><strong>A pocket darkroom for your camera’s RAW files and JPEGs.</strong><br>
 <sub>Android 8.0+ &nbsp; · &nbsp; Offline processing &nbsp; · &nbsp; 1.0.0-alpha</sub></p>

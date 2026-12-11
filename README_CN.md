@@ -1,6 +1,4 @@
-<p align="center"><img src="docs/images/darkroom-cover.jpg" width="100%" alt="银色数码相机、花卉印相与显示同一张照片的手机"></p>
-
-<h1 align="center">CCD-Film</h1>
+<h1 align="center"><img src="docs/images/darkroom-cover.jpg" width="100%" alt="CCD-Film"></h1>
 
 <p align="center"><strong>把相机里的 RAW 和 JPEG，带进手机暗房。</strong><br>
 <sub>Android 8.0+ &nbsp; · &nbsp; 离线显影 &nbsp; · &nbsp; 1.0.0-alpha</sub></p>
