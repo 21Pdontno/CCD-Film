@@ -1,4 +1,4 @@
-<h1 align="center"><img src="docs/images/ccd-film-masthead-xl.jpg" width="100%" alt="CCD-Film"></h1>
+<h1 align="center"><img src="docs/images/ccd-film-centered-ee320715.jpg" width="100%" alt="CCD-Film"></h1>
 
 <p align="center"><strong>A pocket darkroom for your camera’s RAW files and JPEGs.</strong><br>
 <sub>Android 8.0+ &nbsp; · &nbsp; Offline processing &nbsp; · &nbsp; 1.0.0-alpha</sub></p>
