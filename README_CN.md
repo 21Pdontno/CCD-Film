@@ -30,6 +30,24 @@
 
 ---
 
+## 前后效果对比（真实 C++ 物理引擎直出）
+
+以下所有对比图均由 **CCD-Film 内置 C++17 场景线性光引擎**直接渲染输出，展示不同光线场景下的红光物理光晕、暗房相纸色偏与真实银盐颗粒：
+
+<p align="center">
+  <img src="docs/images/before_after_showcase.png" alt="CCD-Film 前后对比展示" width="100%" />
+</p>
+
+### 同一卷胶片 × 四款不同暗房相纸
+
+还原真实湿暗房印放流程——同一张 Kodak Portra 400 底片在不同相纸上呈现截然不同的纸基反差、暗部青暖色偏与高光过渡：
+
+<p align="center">
+  <img src="docs/images/print_papers_comparison.png" alt="CCD-Film 暗房相纸对比" width="100%" />
+</p>
+
+---
+
 ## 核心特性
 
 ### 1. 通用读卡器与全品牌 CCD / 数码相机直连

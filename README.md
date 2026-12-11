@@ -30,6 +30,24 @@
 
 ---
 
+## Before & After: Real Optical Simulation
+
+Every comparison below is rendered directly by **CCD-Film's C++17 scene-linear engine** (zero Photoshop post-processing):
+
+<p align="center">
+  <img src="docs/images/before_after_showcase.png" alt="CCD-Film Before and After Comparisons" width="100%" />
+</p>
+
+### One Film Roll, Four Darkroom Print Papers
+
+Print the exact same Kodak Portra 400 negative onto different photographic & cinema print stocks to shape highlight roll-off, black-point depth, and shadow color cast:
+
+<p align="center">
+  <img src="docs/images/print_papers_comparison.png" alt="CCD-Film Darkroom Print Paper Comparison" width="100%" />
+</p>
+
+---
+
 ## Architecture & Optical Pipeline
 
 Unlike static LUT overlays, **CCD-Film** executes a multi-threaded C++17 scene-linear optical pipeline where **halation, optical bloom, lens vignette, B&W color filters, and chemical push/pull** occur in linear light *before* the film characteristic H&D curve and darkroom print paper response.
