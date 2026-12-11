@@ -24,3 +24,11 @@ CCD Darkroom builds upon the work of several open-source photography and Android
 
 5. **AndroidX / Jetpack Compose / ExifInterface / DocumentFile**
    - License: Apache-2.0
+
+6. **MediaPipe Face Landmarker** — [Google AI Edge](https://github.com/google-ai-edge/mediapipe), Android Tasks Vision 0.10.21. Offline face landmarks guide the cheek warp and localized smoothing. [Float16 model bundle, revision 1](https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task), SHA-256 `64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff`.
+
+7. **Albumen portrait mount** — Cundall, Downes & Co., *Wilkie Collins*, 1864. Boston Public Library, [original public-domain scan and rights information](https://commons.wikimedia.org/wiki/File:Wilkie_Collins_by_Cundall,_Downes_%26_Co_-_Original.tif). The portrait window has been removed and the mount resized.
+
+8. **Design references** — [GPUPixel contour warp](https://github.com/pixpark/gpupixel/blob/main/src/filter/face_reshape_filter.cc) informed the localized jaw adjustment. [OpenPS adjustment controls](https://github.com/AkatsukiRika/OpenPS/blob/main/OpenPS/app/src/main/java/com/akatsukirika/openps/repo/AdjustFunctionRepo.kt) informed the edit panel. CCD-Film implements its own processing and UI for these controls.
+
+Test fixture: *Lisa Weber*, Jeremiah Gurney, Boston Public Library, Philip Hale Photograph Collection. The public-domain scan was resized for the Android instrumentation test. [Source and rights](https://commons.wikimedia.org/wiki/File:Lisa_Weber_(BPL_Hale_Coll).jpg).

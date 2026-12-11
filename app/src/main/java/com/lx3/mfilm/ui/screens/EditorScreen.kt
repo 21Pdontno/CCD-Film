@@ -1,5 +1,6 @@
 package com.lx3.mfilm.ui.screens
 
+import com.lx3.mfilm.model.PhotoAdjustments
 import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
@@ -114,6 +115,10 @@ fun EditorScreen(
     var panX by remember(state.activePhoto?.id) { mutableFloatStateOf(0f) }
     var panY by remember(state.activePhoto?.id) { mutableFloatStateOf(0f) }
     var swipeDragX by remember(state.activePhoto?.id) { mutableFloatStateOf(0f) }
+    var section by remember { mutableStateOf("构图") }
+    val framed = state.settings.frameStyle != FilmFrameStyle.NONE
+    val composingCrop = framed || (state.panelMode == EditorPanelMode.ADJUST && section == "构图")
+    androidx.compose.runtime.LaunchedEffect(composingCrop) { zoomScale=1f; panX=0f; panY=0f }
     val animatedSwipeX by animateFloatAsState(
         targetValue = swipeDragX,
         animationSpec = spring(
@@ -136,7 +141,7 @@ fun EditorScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(state.activePhoto?.id, state.activePhotoIndex, state.totalCameraPhotos) {
+                .pointerInput(state.activePhoto?.id, state.activePhotoIndex, state.totalCameraPhotos, composingCrop, framed) {
                     awaitEachGesture {
                         awaitFirstDown(requireUnconsumed = false)
                         var dragAccumX = 0f
@@ -144,7 +149,20 @@ fun EditorScreen(
                         do {
                             val event = awaitPointerEvent()
                             val pressedCount = event.changes.count { it.pressed }
-                            if (pressedCount >= 2) {
+                            if (composingCrop && pressedCount > 0) {
+                                val pan=event.calculatePan()
+                                val zoom=event.calculateZoom()
+                                if (pan.x!=0f || pan.y!=0f || zoom!=1f) {
+                                    val dx=2*pan.x/size.width.coerceAtLeast(1)
+                                    val dy=2*pan.y/size.height.coerceAtLeast(1)
+                                    onUpdateSettings { settings ->
+                                        val a=settings.adjustments
+                                        settings.copy(adjustments=if(framed) a.copy(frameX=(a.frameX+dx).coerceIn(-1f,1f),frameY=(a.frameY+dy).coerceIn(-1f,1f),frameZoom=(a.frameZoom*zoom).coerceIn(1f,2.5f))
+                                            else a.copy(x=(a.x+dx).coerceIn(-1f,1f), y=(a.y+dy).coerceIn(-1f,1f),zoom=(a.zoom*zoom).coerceIn(1f,3f)))
+                                    }
+                                    event.changes.forEach { it.consume() }
+                                }
+                            } else if (pressedCount >= 2) {
                                 didMultiTouch = true
                                 val zoomChange = event.calculateZoom()
                                 val panChange = event.calculatePan()
@@ -192,10 +210,11 @@ fun EditorScreen(
                         swipeDragX = 0f
                     }
                 }
-                .pointerInput(state.activePhoto?.id) {
+                .pointerInput(state.activePhoto?.id, composingCrop) {
                     detectTapGestures(
                         onTap = { onToggleImmersive() },
                         onDoubleTap = {
+                            if (composingCrop) return@detectTapGestures
                             if (zoomScale > 1.05f) {
                                 zoomScale = 1f; panX = 0f; panY = 0f
                             } else {
@@ -426,6 +445,7 @@ fun EditorScreen(
                         .padding(top = 10.dp, bottom = 10.dp)
                 ) {
                     when (state.panelMode) {
+                        EditorPanelMode.ADJUST -> AdjustmentPanel(state,onUpdateSettings,section) { section=it }
                         EditorPanelMode.FILM -> {
                             FilmRollDockPanel(
                                 state = state,
@@ -469,7 +489,8 @@ fun EditorScreen(
                             listOf(
                                 EditorPanelMode.FILM to "胶卷",
                                 EditorPanelMode.DARKROOM to "暗房",
-                                EditorPanelMode.PHYSICS to "光学"
+                                EditorPanelMode.PHYSICS to "光学",
+                                EditorPanelMode.ADJUST to "调节"
                             ).forEach { (mode, label) ->
                                 val active = state.panelMode == mode
                                 Surface(
@@ -880,5 +901,53 @@ private fun CompactSliderRow(
             modifier = Modifier.width(48.dp),
             maxLines = 1
         )
+    }
+}
+@Composable
+private fun AdjustmentPanel(state: EditorUiState, update: ((DevelopSettings) -> DevelopSettings) -> Unit, section: String, select: (String)->Unit) {
+    val a = state.settings.adjustments
+    fun change(edit: PhotoAdjustments.()->PhotoAdjustments) = update { it.copy(adjustments=it.adjustments.edit()) }
+    Column(Modifier.fillMaxWidth().height(176.dp).padding(horizontal=16.dp)) {
+        Row(horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+            listOf("构图","光色","细节","人像").forEach { label ->
+                Text(label, Modifier.clickable { select(label) }.padding(vertical=8.dp), color=if(section==label) DarkroomColors.AmberAccent else Color.White)
+            }
+        }
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            when(section) {
+                "构图" -> {
+                    LazyRow(horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                        items(listOf("原幅" to 0f,"1:1" to 1f,"4:5" to .8f,"3:2" to 1.5f,"16:9" to 16f/9)) { (label,ratio) ->
+                            Text(label, Modifier.clickable { change { copy(ratio=ratio) } }.padding(vertical=6.dp),color=if(a.ratio==ratio) DarkroomColors.AmberAccent else Color.White)
+                        }
+                    }
+                    Text("拖动调整位置，双指缩放。已选边框时调整框内照片。",color=Color.LightGray,fontSize=11.sp)
+                    CompactSliderRow("裁切缩放 %", (a.zoom*100).roundToInt().toString(), a.zoom, 1f, 1f..3f) { v -> change { copy(zoom=v) } }
+                    Text("复位构图",Modifier.clickable { change { copy(ratio=0f,x=0f,y=0f,zoom=1f,frameX=0f,frameY=0f,frameZoom=1f) } }.padding(8.dp),color=DarkroomColors.AmberAccent)
+                }
+                "光色" -> {
+                    CompactSliderRow("曝光 EV","%.1f".format(state.settings.exposureEv),state.settings.exposureEv,0f,-2f..2f) { v -> update { it.copy(exposureEv=v) } }
+                    CompactSliderRow("亮度", (a.brightness*100).roundToInt().toString(), a.brightness, 0f, -1f..1f) { v -> change { copy(brightness=v) } }
+                    CompactSliderRow("光感", (a.brilliance*100).roundToInt().toString(), a.brilliance, 0f, -1f..1f) { v -> change { copy(brilliance=v) } }
+                    CompactSliderRow("对比度", (a.contrast*100).roundToInt().toString(), a.contrast, 0f, -1f..1f) { v -> change { copy(contrast=v) } }
+                    CompactSliderRow("饱和度", (a.saturation*100).roundToInt().toString(), a.saturation, 0f, -1f..1f) { v -> change { copy(saturation=v) } }
+                    CompactSliderRow("自然饱和度", (a.vibrance*100).roundToInt().toString(), a.vibrance, 0f, -1f..1f) { v -> change { copy(vibrance=v) } }
+                    CompactSliderRow("高光", (a.highlights*100).roundToInt().toString(), a.highlights, 0f, -1f..1f) { v -> change { copy(highlights=v) } }
+                    CompactSliderRow("阴影", (a.shadows*100).roundToInt().toString(), a.shadows, 0f, -1f..1f) { v -> change { copy(shadows=v) } }
+                    CompactSliderRow("色温",(state.settings.warmth*100).roundToInt().toString(),state.settings.warmth,0f,-1f..1f) { v -> update { it.copy(warmth=v) } }
+                    CompactSliderRow("色调",(state.settings.tint*100).roundToInt().toString(),state.settings.tint,0f,-1f..1f) { v -> update { it.copy(tint=v) } }
+                }
+                "细节" -> { CompactSliderRow("锐化", (a.sharpness*100).roundToInt().toString(), a.sharpness, 0f, 0f..1f) { v -> change { copy(sharpness=v) } } }
+                "人像" -> {
+                    if(state.face != null) {
+                        CompactSliderRow("轻磨皮", (a.smooth*100).roundToInt().toString(), a.smooth, 0f, 0f..1f) { v -> change { copy(smooth=v) } }
+                        CompactSliderRow("瘦脸", (a.slim*100).roundToInt().toString(), a.slim, 0f, 0f..1f) { v -> change { copy(slim=v) } }
+                    } else Text("未检测到清晰人脸。可在下方手动调整腰部。",color=Color.LightGray,fontSize=12.sp)
+                    CompactSliderRow("局部收腰", (a.waist*100).roundToInt().toString(), a.waist, 0f, 0f..1f) { v -> change { copy(waist=v) } }
+                    CompactSliderRow("腰部横位置", (a.waistX*100).roundToInt().toString(), a.waistX, .5f, 0f..1f) { v -> change { copy(waistX=v) } }
+                    CompactSliderRow("腰部纵位置", (a.waistY*100).roundToInt().toString(), a.waistY, .6f, 0f..1f) { v -> change { copy(waistY=v) } }
+                }
+            }
+        }
     }
 }

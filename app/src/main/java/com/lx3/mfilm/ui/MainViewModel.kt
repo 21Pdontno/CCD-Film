@@ -34,9 +34,13 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import com.lx3.mfilm.nativebridge.PhotoEditor
+import com.lx3.mfilm.model.FaceRegion
+import kotlinx.coroutines.ensureActive
 import java.io.FileOutputStream
 
 enum class EditorPanelMode {
+    ADJUST,
     FILM,     // Tier 1: Skeuomorphic Film Roll Strip
     DARKROOM, // Tier 2: Intensity, Exposure, Push/Pull, Warmth, Tint, Vignette, B&W Filter
     PHYSICS   // Tier 3: Print Paper, Halation, Bloom, Grain, Date Stamp, Frame
@@ -44,6 +48,7 @@ enum class EditorPanelMode {
 
 data class EditorUiState(
     val activePhoto: CameraPhotoItem? = null,
+    val face: FaceRegion? = null,
     val activePhotoIndex: Int = -1,
     val totalCameraPhotos: Int = 0,
     val isRawPipeline: Boolean = false,
@@ -154,6 +159,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var openPhotoEpoch: Long = 0L
     private var openPhotoJob: Job? = null
     private var renderJob: Job? = null
+    // Native rendering is synchronous. Serialize preview work so rapid gestures cannot
+    // accumulate many large bitmaps while cancelled renders finish their native call.
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private val previewDispatcher = Dispatchers.Default.limitedParallelism(1)
 
     // Frame studio backing state
     private var frameSourceFile: File? = null
@@ -688,6 +697,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 commitLoadedPreview(loaded)
                 _editorState.value = _editorState.value.copy(
                     isLoadingPhoto = false,
+                    face = loaded.face,
+                    settings = _editorState.value.settings.copy(adjustments = com.lx3.mfilm.model.PhotoAdjustments()),
                     isRawPipeline = loaded.isRaw,
                     cameraModelLabel = loaded.cameraModel,
                     exifSummary = loaded.exifSummary,
@@ -758,6 +769,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 commitLoadedPreview(loaded)
                 _editorState.value = _editorState.value.copy(
                     isLoadingPhoto = false,
+                    face = loaded.face,
+                    settings = _editorState.value.settings.copy(adjustments = com.lx3.mfilm.model.PhotoAdjustments()),
                     isRawPipeline = loaded.isRaw,
                     cameraModelLabel = loaded.cameraModel,
                     exifSummary = loaded.exifSummary,
@@ -776,7 +789,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val dimensions: String,
         val captureDate: String,
         val cameraModel: String,
-        val exifSummary: String
+        val exifSummary: String,
+        val face: FaceRegion?
     )
 
     private fun decodeSourceForPreview(file: File, isRaw: Boolean): LoadedPreviewMeta? {
@@ -794,7 +808,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val dateText = ExifExporter.extractCaptureDateText(file, _preferences.value.dateStampFormat)
         val camModel = ExifExporter.extractCameraModelLabel(file)
         val exifSum = ExifExporter.extractExifSummary(file)
-        return LoadedPreviewMeta(file, handle, isRaw, dimText, dateText, camModel, exifSum)
+        val mini = NativeFilmEngine.createMiniHandle(handle, 400)
+        val face = try {
+            NativeFilmEngine.getImageSize(mini)?.let { (w,h) ->
+                val bmp = Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888)
+                try {
+                    if (NativeFilmEngine.render(mini, DevelopSettings(), true, bmp)) {
+                        try { PhotoEditor.locateFace(appContext, bmp) }
+                        catch (e: RuntimeException) { android.util.Log.w("PhotoEditor","Face detection unavailable",e); null }
+                        catch (e: UnsatisfiedLinkError) { android.util.Log.w("PhotoEditor","Face runtime unavailable",e); null }
+                    } else null
+                } finally { bmp.recycle() }
+            }
+        } finally { if (mini != 0L) NativeFilmEngine.releaseHandle(mini) }
+        return LoadedPreviewMeta(file, handle, isRaw, dimText, dateText, camModel, exifSum, face)
     }
 
     private fun commitLoadedPreview(loaded: LoadedPreviewMeta) {
@@ -843,7 +870,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateSettings(transform: (DevelopSettings) -> DevelopSettings) {
         val cur = _editorState.value
-        _editorState.value = cur.copy(settings = transform(cur.settings))
+        val settings = transform(cur.settings)
+        if (settings == cur.settings) return
+        _editorState.value = cur.copy(settings = settings)
         triggerRender()
     }
 
@@ -923,9 +952,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             ?: _filmStocks.value.first()
 
         renderJob?.cancel()
-        renderJob = viewModelScope.launch(Dispatchers.Default) {
+        renderJob = viewModelScope.launch(previewDispatcher) {
             val sz = NativeFilmEngine.getImageSize(handle) ?: return@launch
-            val outBmp = Bitmap.createBitmap(sz.first, sz.second, Bitmap.Config.ARGB_8888)
+            var outBmp = Bitmap.createBitmap(sz.first, sz.second, Bitmap.Config.ARGB_8888)
             val ok = NativeFilmEngine.render(
                 handle = handle,
                 settings = state.settings,
@@ -933,6 +962,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 outBitmap = outBmp
             )
             if (ok) {
+                if (!coroutineContext[Job]!!.isActive) { outBmp.recycle(); return@launch }
+                if (!state.isComparingOriginal) outBmp = PhotoEditor.apply(outBmp,state.settings.adjustments,state.face)
                 if (state.settings.dateStampEnabled && !state.isComparingOriginal && state.captureDateText.isNotEmpty()) {
                     ExifExporter.drawDateStamp(outBmp, state.captureDateText)
                 }
@@ -946,7 +977,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             exifSummary = state.exifSummary,
                             filmCode = stock.codeLabel,
                             filmName = stock.displayName,
-                            dateText = state.captureDateText
+                            dateText = state.captureDateText,
+                            cropZoom = state.settings.adjustments.frameZoom, cropOffsetX = state.settings.adjustments.frameX, cropOffsetY = state.settings.adjustments.frameY
                         )
                     )
                     if (framed !== outBmp) outBmp.recycle()
@@ -954,7 +986,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 } else {
                     outBmp
                 }
-                _editorState.value = _editorState.value.copy(previewBitmap = finalBmp)
+                var published = false
+                try {
+                    withContext(Dispatchers.Main.immediate) {
+                        ensureActive()
+                        _editorState.value = _editorState.value.copy(previewBitmap = finalBmp)
+                        published = true
+                    }
+                } finally { if (!published) finalBmp.recycle() }
             } else {
                 outBmp.recycle()
             }
@@ -966,6 +1005,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val srcFile = activeSourceFile ?: return
         val isRaw = activeSourceIsRaw
         val settings = _editorState.value.settings
+        val face = _editorState.value.face
         val prefs = _preferences.value
         val stock = _filmStocks.value.firstOrNull { it.index == settings.filmIndex }
             ?: _filmStocks.value.first()
@@ -973,7 +1013,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _editorState.value = _editorState.value.copy(isExporting = true, statusToast = null)
             val result = withContext(Dispatchers.IO) {
-                exportFileFullResolution(srcFile, isRaw, photo.baseName, settings, stock, prefs)
+                exportFileFullResolution(srcFile, isRaw, photo.baseName, settings, stock, prefs, face = face)
             }
             result.onSuccess { uri ->
                 _lastExportedUri.value = uri
@@ -1043,7 +1083,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         settings: DevelopSettings,
         stock: FilmStock,
         prefs: AppPreferences,
-        subFolder: String = ""
+        subFolder: String = "",
+        face: FaceRegion? = null
     ): Result<Uri> {
         var fullHandle = 0L
         var outBmp: Bitmap? = null
@@ -1070,6 +1111,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 outBitmap = outBmp
             )
             if (!ok) return Result.failure(IllegalStateException("显影渲染失败"))
+            outBmp = PhotoEditor.apply(outBmp,settings.adjustments,face)
             ExifExporter.saveJpegWithPreferences(
                 context = appContext,
                 bitmap = outBmp,
@@ -1080,6 +1122,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 prefs = prefs,
                 dateStampEnabled = settings.dateStampEnabled,
                 frameStyle = settings.frameStyle,
+                frameCropZoom = settings.adjustments.frameZoom, frameCropOffsetX = settings.adjustments.frameX, frameCropOffsetY = settings.adjustments.frameY,
                 subFolder = subFolder
             )
         } finally {

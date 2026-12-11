@@ -77,7 +77,7 @@ fun FramesTabScreen(
     val supportsWatermark = state.selectedStyle in setOf(
         FilmFrameStyle.POLAROID_600,
         FilmFrameStyle.INSTAX_MINI,
-        FilmFrameStyle.SLIDE_MOUNT,
+        FilmFrameStyle.SLIDE_MOUNT, FilmFrameStyle.ALBUMEN_CARD,
         FilmFrameStyle.GALLERY_EXIF
     )
 
@@ -321,7 +321,7 @@ fun FramesTabScreen(
                 val orderedStyles = listOf(
                     FilmFrameStyle.POLAROID_600,
                     FilmFrameStyle.INSTAX_MINI,
-                    FilmFrameStyle.SLIDE_MOUNT,
+                    FilmFrameStyle.SLIDE_MOUNT, FilmFrameStyle.ALBUMEN_CARD,
                     FilmFrameStyle.FILM_35MM,
                     FilmFrameStyle.GALLERY_EXIF,
                     FilmFrameStyle.NONE

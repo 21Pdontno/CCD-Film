@@ -30,5 +30,14 @@
     "top": 0.3203125,
     "right": 0.7646484375,
     "bottom": 0.6806640625
+  },
+  "albumen_card": {
+    "right": 0.967,
+    "file": "albumen_card.png",
+    "width": 850,
+    "left": 0.035,
+    "bottom": 0.903,
+    "height": 1328,
+    "top": 0.019
   }
 }

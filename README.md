@@ -67,6 +67,12 @@ Pick a stock for the base colour, then adjust exposure, warmth and tint. For a n
 | Street after dark | CineStill 800T → Vision 2383 | Watch the glow around signs and the separation in the shadows. |
 | Monochrome still life | Tri-X 400 → Ilford Warmtone FB | Follow the tones from paper white to shadow and check grain in the midtones. |
 
+## Single-photo adjustments
+
+Open **调节 (Adjust)** in the editor. Crop to the original aspect ratio, 1:1, 4:5, 3:2 or 16:9, drag to recompose, and pinch to zoom. With a frame selected the same gestures move the photo inside its aperture. Light and colour controls cover exposure, brightness, brilliance, contrast, saturation, vibrance, highlights, shadows, warmth and tint. Sharpening is under Details.
+
+Portrait controls detect one face on device for subtle smoothing and jaw slimming. A separate local waist adjustment has a manually positioned centre. All three effects start at zero. Check nearby lines and fabric patterns when increasing the strength. The frame picker also includes a portrait mount extracted from a nineteenth-century albumen print scan.
+
 ## Frame and export
 
 **Finish a single print.** Open Frames to try a gallery border with EXIF, an instant-photo mount, Polaroid 600, a sprocket-edged 35mm strip or a slide mount. Drag and pinch to position the subject, then choose whether to include lettering or a date stamp.

@@ -45,6 +45,7 @@ enum class FilmFrameStyle(val label: String, val shortLabel: String, val desc: S
     INSTAX_MINI("拍立得相纸", "拍立得", "经典奶油白边 · 支持纯白留白"),
     POLAROID_600("宝丽来 600", "宝丽来", "复古方幅纸质纹理 · 支持纯白留白"),
     FILM_35MM("35mm 底片", "35mm底片", "黑色齿孔胶片边 · 暖橙边码"),
+    ALBUMEN_CARD("蛋白印相纸托", "名片纸托", "十九世纪馆藏扫描 · 竖幅署名纸托"),
     SLIDE_MOUNT("反转片幻灯框", "反转片", "经典 2×2 复古纸夹幻灯片框")
 }
 
@@ -120,7 +121,21 @@ val BuiltinFilmStocks: List<FilmStock> = listOf(
     FilmStock(25, "doublex5222", "KODAK", "Kodak Double-X 5222", "Double-X", "5222 B&W", "250", "黑白电影 · 银灰戏剧", listOf("#黑白", "#电影"), FilmCategory.BW, "Lab", Color(0xFFB5B2AA), Color(0xFF2B2B2B), Color(0xFFC7C2B8), isMono = true),
 )
 
+data class PhotoAdjustments(
+    val brightness: Float = 0f, val brilliance: Float = 0f,
+    val contrast: Float = 0f, val saturation: Float = 0f, val vibrance: Float = 0f,
+    val highlights: Float = 0f, val shadows: Float = 0f, val sharpness: Float = 0f,
+    val smooth: Float = 0f, val slim: Float = 0f, val waist: Float = 0f,
+    val waistX: Float = .5f, val waistY: Float = .6f,
+    val ratio: Float = 0f, val zoom: Float = 1f, val x: Float = 0f, val y: Float = 0f,
+    val frameX: Float = 0f, val frameY: Float = 0f, val frameZoom: Float = 1f
+)
+
+data class FaceRegion(val x: Float, val y: Float, val eyeSpan: Float,
+    val leftJawX: Float, val leftJawY: Float, val rightJawX: Float, val rightJawY: Float)
+
 data class DevelopSettings(
+    val adjustments: PhotoAdjustments = PhotoAdjustments(),
     val filmIndex: Int = 0,
     val intensity: Float = 1.0f,
     val exposureEv: Float = 0.0f,
@@ -139,7 +154,7 @@ data class DevelopSettings(
     val dateStampEnabled: Boolean = false
 ) {
     val isModified: Boolean
-        get() = intensity != 1.0f ||
+        get() = adjustments != PhotoAdjustments() || intensity != 1.0f ||
             exposureEv != 0.0f ||
             warmth != 0.0f ||
             tint != 0.0f ||

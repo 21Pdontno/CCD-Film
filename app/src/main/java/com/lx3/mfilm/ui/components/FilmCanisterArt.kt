@@ -406,7 +406,7 @@ fun FrameStyleMiniCard(
                             cornerRadius = CornerRadius(4f, 4f)
                         )
                     }
-                    FilmFrameStyle.GALLERY_EXIF -> {
+                    FilmFrameStyle.ALBUMEN_CARD, FilmFrameStyle.GALLERY_EXIF -> {
                         drawRect(Color(0xFFF6F4EE), Offset(w * 0.06f, h * 0.08f), Size(w * 0.88f, h * 0.84f))
                         drawRect(Color(0xFF3E3C38), Offset(w * 0.14f, h * 0.15f), Size(w * 0.72f, h * 0.56f))
                         drawLine(Color(0xFF8C867B), Offset(w * 0.16f, h * 0.80f), Offset(w * 0.45f, h * 0.80f), strokeWidth = 2f)

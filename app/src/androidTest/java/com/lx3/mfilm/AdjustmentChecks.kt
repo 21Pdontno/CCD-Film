@@ -1,0 +1,86 @@
+package com.lx3.mfilm
+
+import android.app.Activity
+import android.app.Instrumentation
+import android.graphics.*
+import android.os.Bundle
+import com.lx3.mfilm.model.*
+import com.lx3.mfilm.nativebridge.*
+import com.lx3.mfilm.export.*
+import java.io.File
+
+class AdjustmentChecks : Instrumentation() {
+    private var gestures = false
+    override fun onCreate(arguments: Bundle?) {
+        super.onCreate(arguments)
+        gestures = arguments?.getString("gestures") == "true"
+        start()
+    }
+    override fun onStart() {
+        val result = Bundle()
+        try {
+            if (gestures) {
+                verifyEditorGestures(this)
+                result.putString("stream","PASS: editor frame selection, two-finger zoom, one-finger pan and three JPEG exports")
+                finish(Activity.RESULT_OK,result)
+                return
+            }
+            NativeFilmEngine.ensureInitialized(targetContext)
+            val image = context.assets.open("weber.jpg").use { BitmapFactory.decodeStream(it) }
+            val face = checkNotNull(PhotoEditor.locateFace(targetContext,image)) { "No landmarks on portrait fixture" }
+            val options = listOf(PhotoAdjustments(), PhotoAdjustments(smooth=.7f),PhotoAdjustments(slim=.8f))
+            val variants = options.map { PhotoEditor.apply(image.copy(Bitmap.Config.ARGB_8888,true),it,face) }
+            check(image.sameAs(variants[0]))
+            check(!variants[1].sameAs(variants[0]) && !variants[2].sameAs(variants[0]))
+            for (i in 1..2) check(variants[i].getPixel(4,4)==variants[0].getPixel(4,4))
+            val example=File(targetContext.filesDir,"adjustment-example.jpg")
+            if (example.exists()) {
+                val input=BitmapFactory.decodeFile(example.path)
+                val region=checkNotNull(PhotoEditor.locateFace(targetContext,input))
+                val samples=listOf(PhotoAdjustments(),PhotoAdjustments(smooth=.7f,slim=.6f),
+                    PhotoAdjustments(waist=.7f,waistX=.48f,waistY=.90f))
+                val sheet=Bitmap.createBitmap(input.width*samples.size,input.height,Bitmap.Config.ARGB_8888)
+                val canvas=Canvas(sheet)
+                samples.forEachIndexed { index,settings ->
+                    val b=PhotoEditor.apply(input.copy(Bitmap.Config.ARGB_8888,true),settings,region)
+                    canvas.drawBitmap(b,index*input.width.toFloat(),0f,null)
+                    b.recycle()
+                }
+                targetContext.openFileOutput("adjustment-colour-check.jpg",0).use { sheet.compress(Bitmap.CompressFormat.JPEG,94,it) }
+                input.recycle(); sheet.recycle()
+            }
+            val sheet = Bitmap.createBitmap(image.width*3,image.height,Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(sheet)
+            variants.forEachIndexed { i,b -> canvas.drawBitmap(b,i*image.width.toFloat(),0f,null) }
+            targetContext.openFileOutput("portrait-check.jpg",0).use { sheet.compress(Bitmap.CompressFormat.JPEG,94,it) }
+            val w=256
+            val pattern = Bitmap.createBitmap(w,w,Bitmap.Config.ARGB_8888)
+            for(y in 0 until w) for(x in 0 until w) pattern.setPixel(x,y,Color.rgb(x,y,(x xor y)))
+            check(PhotoEditor.locateFace(targetContext,pattern)==null)
+            val params = listOf(PhotoAdjustments(brilliance=.6f),PhotoAdjustments(shadows=.8f),
+                PhotoAdjustments(highlights=-.8f),PhotoAdjustments(sharpness=.7f),PhotoAdjustments(contrast=.6f),
+                PhotoAdjustments(vibrance=.8f), PhotoAdjustments(brightness=.6f),PhotoAdjustments(saturation=-.5f),
+                PhotoAdjustments(waist=.8f))
+            for(p in params) check(!PhotoEditor.apply(pattern.copy(Bitmap.Config.ARGB_8888,true),p,null).sameAs(pattern)) { p.toString() }
+            val crop=PhotoEditor.apply(pattern.copy(Bitmap.Config.ARGB_8888,true),PhotoAdjustments(ratio=.5f,x=1f),null)
+            check(crop.width==128 && crop.height==256 && crop.getPixel(10,20)==pattern.getPixel(10,20))
+            val meta = FrameMetadata(cropZoom=2f,cropOffsetX=.8f)
+            val frame=FrameRenderer.applyFrame(targetContext,pattern,FilmFrameStyle.ALBUMEN_CARD,meta)
+            val centered=FrameRenderer.applyFrame(targetContext,pattern,FilmFrameStyle.ALBUMEN_CARD,FrameMetadata())
+            check(!frame.sameAs(centered) && frame.getPixel(0,0)==centered.getPixel(0,0))
+            val uri=ExifExporter.saveJpegWithPreferences(targetContext,pattern,null,"adjustment-test","Test",
+                prefs=AppPreferences(exportExif=false,writeFilmTag=false,jpegQuality=100),dateStampEnabled=false,
+                frameStyle=FilmFrameStyle.ALBUMEN_CARD,frameCropZoom=2f,frameCropOffsetX=.8f).getOrThrow()
+            try {
+                val decoded=targetContext.contentResolver.openInputStream(uri)!!.use { BitmapFactory.decodeStream(it) }
+                check(decoded.width==frame.width && decoded.height==frame.height)
+                val x=frame.width/2; val y=frame.height/2
+                check(kotlin.math.abs(Color.red(decoded.getPixel(x,y))-Color.red(frame.getPixel(x,y)))<8)
+            } finally { targetContext.contentResolver.delete(uri,null,null) }
+            result.putString("stream","PASS: neutral identity, face detection, portrait retouch, local warp, nine sliders, anchored crop, fixed frame and JPEG export")
+            finish(Activity.RESULT_OK,result)
+        } catch(t:Throwable) {
+            result.putString("stream",t.stackTraceToString()); finish(Activity.RESULT_CANCELED,result)
+        }
+    }
+}

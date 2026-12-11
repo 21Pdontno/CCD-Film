@@ -3,6 +3,9 @@
 #include <android/log.h>
 
 #include <atomic>
+#include <algorithm>
+#include <cmath>
+#include <cstring>
 #include <memory>
 #include <mutex>
 #include <shared_mutex>
@@ -257,3 +260,50 @@ Java_com_lx3_mfilm_nativebridge_NativeFilmEngine_nativeReleaseImage(
 }
 
 } // extern "C"
+
+// RGBA display-space adjustments. Preserve unmodified neighbours in a one-row buffer.
+extern "C" JNIEXPORT void JNICALL
+Java_com_lx3_mfilm_nativebridge_PhotoEditor_nativeTone(JNIEnv* env, jobject, jobject bitmap, jfloatArray params) {
+    float p[12];
+    if (env->GetArrayLength(params) != 12) return;
+    env->GetFloatArrayRegion(params,0,12,p);
+    AndroidBitmapInfo info{};
+    if (AndroidBitmap_getInfo(env,bitmap,&info) || info.format != ANDROID_BITMAP_FORMAT_RGBA_8888) return;
+    std::vector<uint8_t> above(info.stride), current(info.stride);
+    void* data = nullptr;
+    if (AndroidBitmap_lockPixels(env,bitmap,&data)) return;
+    const int w=info.width, h=info.height;
+    auto base=static_cast<uint8_t*>(data);
+    std::memcpy(above.data(),base,info.stride);
+    const float eye=p[11]*w;
+    for(int y=0;y<h;++y){
+        auto row=base+y*info.stride;
+        std::memcpy(current.data(),row,info.stride);
+        auto below=y+1<h ? row+info.stride : current.data();
+        for(int x=0;x<w;++x){
+            int i=x*4;
+            auto c=current.data()+i;
+            const float l=(.2126f*c[0]+.7152f*c[1]+.0722f*c[2])/255.f;
+            const float mid=4*l*(1-l);
+            const float delta=mid*(.22f*p[0]+.16f*p[1]*(1.4f-l))
+                +.45f*p[6]*(1-l)*(1-l)*std::min(1.f,l*8)
+                +.45f*p[5]*l*l*std::min(1.f,(1-l)*8)
+                +(l-.5f)*.75f*p[2];
+            const float chroma=(*std::max_element(c,c+3)-*std::min_element(c,c+3))/255.f;
+            const float sat=1+p[3]+p[4]*(1-chroma)*(1-chroma)*.8f;
+            float smooth=0;
+            if(p[8]>0 && eye>1){
+                float dx=(x-p[9]*w)/(1.08f*eye),dy=(y-p[10]*h-.30f*eye)/(1.45f*eye);
+                smooth=p[8]*std::clamp(2*(1-dx*dx-dy*dy),0.f,1.f);
+            }
+            for(int k=0;k<3;++k){
+                const float avg=.25f*(current[4*std::max(0,x-1)+k]+current[4*std::min(w-1,x+1)+k]+above[i+k]+below[i+k]);
+                const float detail=c[k]-avg;
+                const float correction=detail*(1.6f*p[7]-smooth*std::max(0.f,1-std::abs(detail)/16));
+                row[i+k]=static_cast<uint8_t>(std::clamp(255*(l+delta)+(c[k]-255*l)*sat+correction,0.f,255.f)+.5f);
+            }
+        }
+        current.swap(above);
+    }
+    AndroidBitmap_unlockPixels(env,bitmap);
+}

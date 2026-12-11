@@ -54,7 +54,7 @@ object FrameRenderer {
         assetCache[assetName]?.let { return it }
         val meta = loadMeta(context)?.optJSONObject(assetName) ?: return null
         val bmp = runCatching {
-            context.assets.open("frames/$assetName.webp").use { BitmapFactory.decodeStream(it) }
+            context.assets.open("frames/" + meta.optString("file", "$assetName.webp")).use { BitmapFactory.decodeStream(it) }
         }.getOrNull() ?: return null
 
         val asset = ScannedFrameAsset(
@@ -79,6 +79,7 @@ object FrameRenderer {
         meta: FrameMetadata
     ): Bitmap {
         return when (style) {
+            FilmFrameStyle.ALBUMEN_CARD -> renderScannedOverlay(context,src,"albumen_card",meta,false,false)
             FilmFrameStyle.NONE -> src
             FilmFrameStyle.GALLERY_EXIF -> renderGalleryExif(src, meta)
             FilmFrameStyle.POLAROID_600 -> renderScannedOverlay(
