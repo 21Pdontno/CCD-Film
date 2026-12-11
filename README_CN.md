@@ -19,7 +19,7 @@
 
 ## 选胶卷与相纸
 
-人像可从 Portra 400 开始，夜景试试 CineStill 800T，黑白街拍可选 Tri-X 400。想沿用自己的配色，可以导入自定义 `.cube` LUT。
+人像可从 Portra 400 开始，夜景试试 CineStill 800T，黑白街拍可选 Tri-X 400。想沿用自己的配色，可以导入每轴 2–65 个采样点的三维 `.cube` LUT。
 
 ![同一张底片在不同印相设置下的效果](docs/images/print_papers_comparison.png)
 
@@ -45,4 +45,4 @@ gradle assembleDebug
 
 [构建工作流](.github/workflows/android-build.yml) · [显影引擎](app/src/main/cpp/film_engine.cpp) · [预设目录](app/src/main/java/com/lx3/mfilm/model/FilmModels.kt)
 
-项目声明采用 GPL-3.0-or-later。配套色表和第三方库的来源及许可见[Third-party notices](THIRD_PARTY_NOTICES.md).
+项目声明采用 GPL-3.0-or-later。配套色表和第三方库的来源及许可见[第三方声明](THIRD_PARTY_NOTICES.md)。

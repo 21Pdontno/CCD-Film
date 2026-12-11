@@ -19,7 +19,7 @@ Develop camera RAW files and JPEGs on an Android phone. Import photos from a car
 
 ## Choose a stock and paper
 
-Try Portra 400 for portraits, CineStill 800T for night scenes or Tri-X 400 for monochrome street photography. Import a custom `.cube` LUT to use your own grade.
+Try Portra 400 for portraits, CineStill 800T for night scenes or Tri-X 400 for monochrome street photography. Import a 3D `.cube` LUT with 2–65 samples per axis to use your own grade.
 
 ![Print profile comparison using the same photo and stock](docs/images/print_papers_comparison.png)
 
@@ -41,7 +41,7 @@ git clone --depth 1 --branch 0.21.3 https://github.com/LibRaw/LibRaw.git app/src
 gradle assembleDebug
 ```
 
-APK path `app/build/outputs/apk/debug/app-debug.apk`。
+APK path `app/build/outputs/apk/debug/app-debug.apk`.
 
 [Build workflow](.github/workflows/android-build.yml) · [Film engine](app/src/main/cpp/film_engine.cpp) · [Preset catalogue](app/src/main/java/com/lx3/mfilm/model/FilmModels.kt)
 
