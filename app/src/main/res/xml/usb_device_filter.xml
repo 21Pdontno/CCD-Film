@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Universal USB Mass Storage (Card Readers & Camera PC/MSC Modes: Class 8, Subclass 6 SCSI, Protocol 80 BOT) -->
+    <usb-device class="8" subclass="6" protocol="80" />
+    <!-- Universal Still Image / PTP / MTP Cameras (Class 6) -->
+    <usb-device class="6" subclass="1" protocol="1" />
+
+    <!-- Major CCD & Digital Camera Vendors -->
+    <usb-device vendor-id="1242" /> <!-- Panasonic (0x04DA) -->
+    <usb-device vendor-id="1193" /> <!-- Canon (0x04A9) -->
+    <usb-device vendor-id="1200" /> <!-- Nikon (0x04B0) -->
+    <usb-device vendor-id="1356" /> <!-- Sony (0x054C) -->
+    <usb-device vendor-id="1227" /> <!-- Fujifilm (0x04CB) -->
+    <usb-device vendor-id="1972" /> <!-- Olympus / OM (0x07B4) -->
+    <usb-device vendor-id="1482" /> <!-- Ricoh / Pentax (0x05CA) -->
+    <usb-device vendor-id="1999" /> <!-- Casio (0x07CF) -->
+    <usb-device vendor-id="1034" /> <!-- Kodak (0x040A) -->
+    <usb-device vendor-id="1256" /> <!-- Samsung (0x04E8) -->
+    <usb-device vendor-id="2219" /> <!-- Sigma (0x08AB) -->
+    <usb-device vendor-id="6012" /> <!-- Leica (0x177C) -->
+</resources>

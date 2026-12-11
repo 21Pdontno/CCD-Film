@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Top Shutter Release Button (Warm Amber Brass) -->
+    <path
+        android:fillColor="#ECA834"
+        android:pathData="M31.5,31.5h7a1.5,1.5 0 0,1 1.5,1.5v2h-10v-2a1.5,1.5 0 0,1 1.5,-1.5z" />
+
+    <!-- Top Hot-Shoe / Mode Dial Silhouette -->
+    <path
+        android:fillColor="#484541"
+        android:pathData="M48,32h13a1,1 0 0,1 1,1v2h-15v-2a1,1 0 0,1 1,-1z" />
+
+    <!-- Retro CCD Compact Camera Body (LX3 Inspired) -->
+    <path
+        android:fillColor="#22201E"
+        android:strokeColor="#504C46"
+        android:strokeWidth="1.2"
+        android:pathData="M29,35h50a5,5 0 0,1 5,5v30a5,5 0 0,1 -5,5h-50a5,5 0 0,1 -5,-5v-30a5,5 0 0,1 5,-5z" />
+
+    <!-- Brushed Titanium Top Plate -->
+    <path
+        android:fillColor="#34322F"
+        android:pathData="M29,35.6h50a4.4,4.4 0 0,1 4.4,4.4v6h-58.8v-6a4.4,4.4 0 0,1 4.4,-4.4z" />
+
+    <!-- Hairline Separator Between Top Plate & Leatherette -->
+    <path
+        android:fillColor="#161513"
+        android:pathData="M24.6,46h58.8v1h-58.8z" />
+
+    <!-- Left Ergonomic Grip Strip (LX3 Signature) -->
+    <path
+        android:fillColor="#2B2926"
+        android:pathData="M29,48.5h4.5a1.5,1.5 0 0,1 1.5,1.5v20a1.5,1.5 0 0,1 -1.5,1.5h-4.5a1.5,1.5 0 0,1 -1.5,-1.5v-20a1.5,1.5 0 0,1 1.5,-1.5z" />
+
+    <!-- Optical Viewfinder / AF Assist Window -->
+    <path
+        android:fillColor="#141312"
+        android:strokeColor="#5A554E"
+        android:strokeWidth="0.8"
+        android:pathData="M30,38.5h7a1.2,1.2 0 0,1 1.2,1.2v2.6a1.2,1.2 0 0,1 -1.2,1.2h-7a1.2,1.2 0 0,1 -1.2,-1.2v-2.6a1.2,1.2 0 0,1 1.2,-1.2z" />
+
+    <!-- Iconic Darkroom Signal Red Dot (Top Right) -->
+    <path
+        android:fillColor="#E0442F"
+        android:pathData="M76.5,41m-2.4,0a2.4,2.4 0 1,1 4.8,0a2.4,2.4 0 1,1 -4.8,0" />
+
+    <!-- Lens Outer Brushed Silver Barrel -->
+    <path
+        android:fillColor="#2A2826"
+        android:strokeColor="#B8B2A8"
+        android:strokeWidth="1.6"
+        android:pathData="M56.5,58m-16.2,0a16.2,16.2 0 1,1 32.4,0a16.2,16.2 0 1,1 -32.4,0" />
+
+    <!-- Lens Black Knurled Focus Ring -->
+    <path
+        android:fillColor="#121211"
+        android:strokeColor="#3E3B36"
+        android:strokeWidth="1.0"
+        android:pathData="M56.5,58m-13.2,0a13.2,13.2 0 1,1 26.4,0a13.2,13.2 0 1,1 -26.4,0" />
+
+    <!-- Warm Amber Film Aperture Arc Accent -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#ECA834"
+        android:strokeWidth="1.5"
+        android:strokeLineCap="round"
+        android:pathData="M45.5,52 A12.6,12.6 0 0,1 63.5,47.2" />
+
+    <!-- Deep Multi-Coated Leica Glass Element -->
+    <path
+        android:fillColor="#0D1622"
+        android:pathData="M56.5,58m-9.8,0a9.8,9.8 0 1,1 19.6,0a9.8,9.8 0 1,1 -19.6,0" />
+
+    <!-- Inner Aperture Core -->
+    <path
+        android:fillColor="#070B11"
+        android:strokeColor="#22354D"
+        android:strokeWidth="0.8"
+        android:pathData="M56.5,58m-5.6,0a5.6,5.6 0 1,1 11.2,0a5.6,5.6 0 1,1 -11.2,0" />
+
+    <!-- Optical Glass Coating Reflections (Crisp White + Warm Amber Glint) -->
+    <path
+        android:fillColor="#D9ECE8E1"
+        android:pathData="M60.8,53.6m-2.1,0a2.1,2.1 0 1,1 4.2,0a2.1,2.1 0 1,1 -4.2,0" />
+    <path
+        android:fillColor="#AAECA834"
+        android:pathData="M52.3,62.3m-1.3,0a1.3,1.3 0 1,1 2.6,0a1.3,1.3 0 1,1 -2.6,0" />
+
+</vector>
