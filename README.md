@@ -1,12 +1,23 @@
-**English** · [简体中文](README_CN.md)
+<p align="center"><img src="docs/images/darkroom-cover.jpg" width="100%" alt="A silver compact camera beside flower prints and a phone displaying the same photograph"></p>
 
-# CCD-Film
+<h1 align="center">CCD-Film</h1>
 
-Develop camera RAW files and JPEGs on an Android phone. Import photos from a card reader, choose a film stock and print profile, then save a JPEG to your gallery. Processing runs on the phone.
+<p align="center"><strong>A pocket darkroom for your camera’s RAW files and JPEGs.</strong><br>
+<sub>Android 8.0+ &nbsp; · &nbsp; Offline processing &nbsp; · &nbsp; 1.0.0-alpha</sub></p>
 
-**Android 8.0+ · 1.0.0-alpha · 26 built-in film looks**
+<p align="center"><strong>English</strong> · <a href="README_CN.md">简体中文</a> &nbsp; | &nbsp; <a href="#gallery">Sample gallery</a> · <a href="#workflow">Quick start</a> · <a href="#build">Build</a></p>
+
+<a name="gallery"></a>
+
+## Sample gallery
+
+Choose from 26 film looks. Compare skin tones and highlights in the portrait, then look at the glow around the signs in the night scene.
 
 ![Before and after developing a portrait, night scene, park and still life](docs/images/before_after_showcase.png)
+
+<p align="center"><sub>Before and after · Portrait / Night café / Afternoon park / Monochrome still life</sub></p>
+
+<a name="workflow"></a>
 
 ## Develop your first photo
 
@@ -31,6 +42,8 @@ Compare the standard scan with nine print profiles. Keep the stock and exposure 
 ![Built-in film canisters](docs/images/canisters_gallery.png)
 
 </details>
+
+<a name="build"></a>
 
 ## Build from source
 

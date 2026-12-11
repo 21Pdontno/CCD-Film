@@ -1,12 +1,23 @@
-[English](README.md) · **简体中文**
+<p align="center"><img src="docs/images/darkroom-cover.jpg" width="100%" alt="银色数码相机、花卉印相与显示同一张照片的手机"></p>
 
-# CCD-Film · 安卓随身暗房
+<h1 align="center">CCD-Film</h1>
 
-从读卡器导入相机 RAW 或 JPEG，在手机上选胶卷、换相纸，把照片显影成 JPEG。显影在 Android 设备上完成，相机可以继续使用原有固件。
+<p align="center"><strong>把相机里的 RAW 和 JPEG，带进手机暗房。</strong><br>
+<sub>Android 8.0+ &nbsp; · &nbsp; 离线显影 &nbsp; · &nbsp; 1.0.0-alpha</sub></p>
 
-**Android 8.0 及以上 · 1.0.0-alpha · 26 款内置胶片风格**
+<p align="center"><a href="README.md">English</a> · <strong>简体中文</strong> &nbsp; | &nbsp; <a href="#gallery">显影样片</a> · <a href="#workflow">使用流程</a> · <a href="#build">源码构建</a></p>
+
+<a name="gallery"></a>
+
+## 显影样片
+
+从 26 款胶片风格中挑一卷。看人像时比较肤色和高光，看街角夜景时留意招牌周围的光晕。
 
 ![人像、夜景、公园与静物的显影前后对照](docs/images/before_after_showcase.png)
+
+<p align="center"><sub>显影前后对照 · 人像 / 夜景 / 午后公园 / 黑白静物</sub></p>
+
+<a name="workflow"></a>
 
 ## 从存储卡到第一张成片
 
@@ -31,6 +42,8 @@
 ![内置胶卷外观](docs/images/canisters_gallery.png)
 
 </details>
+
+<a name="build"></a>
 
 ## 从源码构建
 
