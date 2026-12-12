@@ -51,9 +51,32 @@ object NativeFilmEngine {
         }
     }
 
-    fun loadCustomCube(bytes: ByteArray): Result<String> {
+    private var cubeBytes: ByteArray? = null
+    @Synchronized fun storeActiveCube(context: Context): String {
+        val bytes=checkNotNull(cubeBytes) { "自定义 LUT 尚未加载" }
+        val key=java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        val dir=File(context.filesDir,"recipe_luts").apply { mkdirs() }
+        val file=File(dir,key)
+        if (!file.exists()) {
+            val tmp=File.createTempFile("lut",".tmp",dir)
+            try { tmp.writeBytes(bytes); check(tmp.renameTo(file)) } finally { tmp.delete() }
+        }
+        return key
+    }
+    @Synchronized fun renderRecipe(context:Context,cube:String?,handle:Long,settings:DevelopSettings,output:Bitmap): Boolean {
+        if (cube==null || settings.filmIndex!=-1) return render(handle,settings,false,output)
+        require(cube.matches(Regex("[0-9a-f]{64}")))
+        val saved=cubeBytes
+        return try {
+            val bytes=try { File(File(context.filesDir,"recipe_luts"),cube).readBytes() } catch (_:java.io.IOException) { return false }
+            if (!nativeLoadCustomCube(bytes).startsWith("OK:")) return false
+            render(handle,settings,false,output)
+        } finally { if(saved!=null) nativeLoadCustomCube(saved) }
+    }
+    @Synchronized fun loadCustomCube(bytes: ByteArray): Result<String> {
         val resp = nativeLoadCustomCube(bytes)
         return if (resp.startsWith("OK:")) {
+            cubeBytes=bytes
             Result.success(resp.removePrefix("OK:"))
         } else {
             Result.failure(IllegalArgumentException(resp.removePrefix("ERR:")))
@@ -91,7 +114,7 @@ object NativeFilmEngine {
         return arr[0] to arr[1]
     }
 
-    fun render(
+    @Synchronized fun render(
         handle: Long,
         settings: DevelopSettings,
         bypassOriginal: Boolean,

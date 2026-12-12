@@ -71,6 +71,9 @@ fun DarkroomApp(
     val frameStudio by viewModel.frameStudio.collectAsState()
     val filmPreviewThumbs by viewModel.filmPreviewThumbs.collectAsState()
     val batchSelectedIds by viewModel.batchSelectedIds.collectAsState()
+    androidx.compose.runtime.LaunchedEffect(photos.firstOrNull()?.scanGeneration) {
+        viewModel.clearBatchSelection()
+    }
     val batchProgress by viewModel.batchProgress.collectAsState()
     val preferences by viewModel.preferences.collectAsState()
     val cacheSizeBytes by viewModel.cacheSizeBytes.collectAsState()
@@ -131,6 +134,7 @@ fun DarkroomApp(
                 onUpdateSettings = { transform -> viewModel.updateSettings(transform) },
                 onReset = { viewModel.resetAdjustments() },
                 onCompareOriginal = { cmp -> viewModel.setCompareOriginal(cmp) },
+                onSaveRecipe=viewModel::saveRecipe,
                 onExport = { viewModel.exportCurrentPhoto() }
             )
         } else {
@@ -162,6 +166,7 @@ fun DarkroomApp(
                                 onToggleBatchSelect = { viewModel.toggleBatchSelect(it) },
                                 onSelectAllBatch = { viewModel.selectAllBatch() },
                                 onClearBatchSelection = { viewModel.clearBatchSelection() },
+                                onDeletePhotos=viewModel::deleteSelected,
                                 onOpenBatchExport = { viewModel.openBatchExportSheet() },
                                 onPickCameraFolder = onPickCameraFolder,
                                 onPickLocalPhoto = onPickLocalPhoto,
@@ -205,6 +210,8 @@ fun DarkroomApp(
         if (showBatchExportSheet) {
             val exportCount = if (batchSelectedIds.isNotEmpty()) batchSelectedIds.size else photos.size
             BatchExportBottomSheet(
+                recipes=viewModel.recipes.collectAsState().value,
+                onRecipe=viewModel::chooseBatchRecipe,onRename=viewModel::renameRecipe,
                 photoCount = exportCount,
                 filmStocks = filmStocks,
                 preferences = preferences,

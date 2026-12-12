@@ -70,6 +70,7 @@ android {
 }
 
 dependencies {
+    implementation("com.google.code.gson:gson:2.10.1")
     implementation("com.google.mediapipe:tasks-vision:0.10.21")
     val composeBom = platform("androidx.compose:compose-bom:2024.10.01")
     implementation(composeBom)

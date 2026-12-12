@@ -277,7 +277,7 @@ fun FramesTabScreen(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.padding(vertical = 6.dp)
             ) {
-                items(cameraPhotos.take(20), key = { it.id }) { item ->
+                items(cameraPhotos, key = { it.id }) { item ->
                     LaunchedEffect(item.id) { onRequestThumb(item) }
                     val bmp = thumbnails[item.id]
                     val isCur = item.baseName == state.sourceName

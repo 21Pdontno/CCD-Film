@@ -110,6 +110,19 @@ class CameraUsbManager(private val context: Context) {
     private val _photos = MutableStateFlow<List<CameraPhotoItem>>(emptyList())
     val photos: StateFlow<List<CameraPhotoItem>> = _photos.asStateFlow()
 
+    @Volatile private var generation = 0L
+    @Volatile private var currentTree: Uri? = null
+    suspend fun refresh() {
+        val tree = currentTree
+        if (tree != null) connectSafTree(tree) else connectAndScan()
+    }
+
+    private fun publish(items: List<CameraPhotoItem>) {
+        _photos.value = items.sortedWith(compareByDescending<CameraPhotoItem> { it.lastModified }
+            .thenByDescending { it.folderName }.thenByDescending { it.baseName }).map { it.copy(scanGeneration = generation,id=it.id+"@"+generation) }
+    }
+
+    private val scannedFiles = mutableMapOf<String,Pair<Long,Long>>()
     private var activeMscDevice: UsbMassStorageDevice? = null
     private var activeFileSystem: FileSystem? = null
     private val mscFileMap = mutableMapOf<String, UsbFile>()
@@ -216,13 +229,14 @@ class CameraUsbManager(private val context: Context) {
                 if (simDcim != null) {
                     closeAll()
                     val items = scanSimDirectory(simDcim)
-                    _photos.value = items
+                    publish(items)
                     _connectionState.value = CameraConnectionState.ConnectedMsc(
                         deviceName = "Panasonic DMC-LX3 (模拟器虚拟 OTG)",
                         volumeLabel = "LX3 FAT32"
                     )
                     return@withLock
                 }
+                closeAll()
                 _connectionState.value = CameraConnectionState.Disconnected
                 return@withLock
             }
@@ -242,7 +256,7 @@ class CameraUsbManager(private val context: Context) {
                 for (attempt in 1..3) {
                     val mscDevices = UsbMassStorageDevice.getMassStorageDevices(context)
                     val matchedMsc = mscDevices.firstOrNull { it.usbDevice.deviceId == device.deviceId }
-                        ?: mscDevices.firstOrNull()
+
                     if (matchedMsc == null) {
                         lastMscError = "未匹配到 Mass Storage 接口"
                         break
@@ -250,14 +264,13 @@ class CameraUsbManager(private val context: Context) {
                     try {
                         matchedMsc.init()
                         // Iterate ALL partitions (supports multi-partition & multi-LUN card readers!)
-                        val validPartition = matchedMsc.partitions.firstOrNull { part ->
-                            runCatching { part.fileSystem }.isSuccess
-                        } ?: throw IllegalStateException("未检测到 FAT32 分区（exFAT 卡请使用下方「打开读卡器/相机 U 盘」）")
-                        val fs = validPartition.fileSystem
+                        val volumes = matchedMsc.partitions.mapNotNull { runCatching { it.fileSystem }.getOrNull() }
+                        if (volumes.isEmpty()) error("未检测到可读取分区，请通过系统选择 DCIM 文件夹")
+                        val fs = volumes.first()
                         activeMscDevice = matchedMsc
                         activeFileSystem = fs
-                        val items = scanMscFileSystem(fs)
-                        _photos.value = items
+                        val items = volumes.flatMapIndexed { index, volume -> scanMscFileSystem(volume, index) }
+                        publish(items)
                         _connectionState.value = CameraConnectionState.ConnectedMsc(
                             deviceName = devName,
                             volumeLabel = fs.volumeLabel.ifBlank { "SD Card" }
@@ -285,7 +298,7 @@ class CameraUsbManager(private val context: Context) {
                     activeMtpConn = conn
                     activeMtpDevice = mtp
                     val items = scanMtpDevice(mtp)
-                    _photos.value = items
+                    publish(items)
                     _connectionState.value = CameraConnectionState.ConnectedMtp(devName)
                     return@withLock
                 } catch (e: Exception) {
@@ -309,6 +322,7 @@ class CameraUsbManager(private val context: Context) {
     suspend fun connectSafTree(treeUri: Uri) = withContext(Dispatchers.IO) {
         usbIoMutex.withLock {
             closeAll()
+            currentTree = treeUri
             _connectionState.value = CameraConnectionState.Connecting("系统挂载的相机 U 盘")
             try {
                 val root = DocumentFile.fromTreeUri(context, treeUri)
@@ -318,7 +332,7 @@ class CameraUsbManager(private val context: Context) {
                 }
                 val scanRoot = dcim ?: root
                 val items = scanSafDirectory(scanRoot)
-                _photos.value = items
+                publish(items)
                 _connectionState.value = CameraConnectionState.ConnectedMsc(
                     deviceName = "相机 U 盘 (${root.name ?: "LX3"})",
                     volumeLabel = "系统直读"
@@ -338,36 +352,29 @@ class CameraUsbManager(private val context: Context) {
             val folder: String,
             var rawPath: String? = null,
             var jpgPath: String? = null,
-            var hasVideoCompanion: Boolean = false,
             var sizeBytes: Long = 0L,
             var lastMod: Long = 0L
         )
         val grouped = linkedMapOf<String, PairAcc>()
 
-        fun walk(dir: DocumentFile, folderLabel: String, depth: Int) {
-            if (depth > 3) return
-            val children = runCatching { dir.listFiles() }.getOrElse { return }
+        fun walk(dir: DocumentFile, folderLabel: String) {
+            val children = dir.listFiles()
             for (child in children) {
                 val name = child.name ?: continue
                 if (name.startsWith(".")) continue
                 if (child.isDirectory) {
-                    walk(child, name, depth + 1)
+                    walk(child, "$folderLabel/$name")
                 } else {
                     val dot = name.lastIndexOf('.')
                     if (dot <= 0) continue
                     val ext = name.substring(dot + 1).lowercase()
                     val base = name.substring(0, dot)
                     val groupKey = "$folderLabel/${base.uppercase()}"
-
-                    if (ext in VIDEO_EXTS) {
-                        val acc = grouped.getOrPut(groupKey) { PairAcc(base, folderLabel) }
-                        acc.hasVideoCompanion = true
-                        continue
-                    }
                     if (ext !in RAW_EXTS && ext !in JPG_EXTS) continue
 
                     val fullKey = "$folderLabel/$name"
                     safUriMap[fullKey] = child.uri
+                    scannedFiles[fullKey] = child.length() to child.lastModified()
                     val acc = grouped.getOrPut(groupKey) { PairAcc(base, folderLabel) }
                     if (ext in RAW_EXTS) {
                         acc.rawPath = fullKey
@@ -381,10 +388,10 @@ class CameraUsbManager(private val context: Context) {
             }
         }
 
-        walk(rootDir, rootDir.name ?: "DCIM", 0)
+        walk(rootDir, rootDir.name ?: "DCIM")
 
         return grouped.values
-            .filter { acc -> !(acc.hasVideoCompanion && acc.rawPath == null) && (acc.rawPath != null || acc.jpgPath != null) }
+            .filter { acc -> acc.rawPath != null || acc.jpgPath != null }
             .sortedByDescending { it.lastMod }
             .map { acc ->
                 CameraPhotoItem(
@@ -416,20 +423,18 @@ class CameraUsbManager(private val context: Context) {
             val folder: String,
             var rawPath: String? = null,
             var jpgPath: String? = null,
-            var hasVideoCompanion: Boolean = false,
             var sizeBytes: Long = 0L,
             var lastMod: Long = 0L
         )
 
         val grouped = linkedMapOf<String, PairAcc>()
 
-        fun walk(dir: File, folderLabel: String, depth: Int) {
-            if (depth > 3) return
-            val children = dir.listFiles() ?: return
+        fun walk(dir: File, folderLabel: String) {
+            val children = dir.listFiles() ?: error("无法列出目录：$folderLabel")
             for (child in children) {
                 if (child.name.startsWith(".")) continue
                 if (child.isDirectory) {
-                    walk(child, child.name, depth + 1)
+                    walk(child, "$folderLabel/${child.name}")
                 } else {
                     val name = child.name
                     val dot = name.lastIndexOf('.')
@@ -437,16 +442,11 @@ class CameraUsbManager(private val context: Context) {
                     val ext = name.substring(dot + 1).lowercase()
                     val base = name.substring(0, dot)
                     val groupKey = "$folderLabel/${base.uppercase()}"
-
-                    if (ext in VIDEO_EXTS) {
-                        val acc = grouped.getOrPut(groupKey) { PairAcc(base, folderLabel) }
-                        acc.hasVideoCompanion = true
-                        continue
-                    }
                     if (ext !in RAW_EXTS && ext !in JPG_EXTS) continue
 
                     val fullKey = "$folderLabel/$name"
                     simFileMap[fullKey] = child
+                    scannedFiles[fullKey] = child.length() to child.lastModified()
                     val acc = grouped.getOrPut(groupKey) { PairAcc(base, folderLabel) }
                     if (ext in RAW_EXTS) {
                         acc.rawPath = fullKey
@@ -460,11 +460,9 @@ class CameraUsbManager(private val context: Context) {
             }
         }
 
-        walk(dcimDir, "DCIM", 0)
-
-        // Filter out LX3 video companion thumbnail JPGs (e.g. P1060135.JPG paired with P1060135.MOV)
+        walk(dcimDir, "DCIM")
         return grouped.values
-            .filter { acc -> !(acc.hasVideoCompanion && acc.rawPath == null) && (acc.rawPath != null || acc.jpgPath != null) }
+            .filter { acc -> acc.rawPath != null || acc.jpgPath != null }
             .sortedByDescending { it.lastMod }
             .map { acc ->
                 CameraPhotoItem(
@@ -480,8 +478,7 @@ class CameraUsbManager(private val context: Context) {
             }
     }
 
-    private fun scanMscFileSystem(fs: FileSystem): List<CameraPhotoItem> {
-        mscFileMap.clear()
+    private fun scanMscFileSystem(fs: FileSystem, volume: Int): List<CameraPhotoItem> {
         val root = fs.rootDirectory
         val dcim = root.listFiles().firstOrNull { it.isDirectory && it.name.equals("DCIM", ignoreCase = true) }
         val scanRoot = dcim ?: root
@@ -491,20 +488,18 @@ class CameraUsbManager(private val context: Context) {
             val folder: String,
             var rawPath: String? = null,
             var jpgPath: String? = null,
-            var hasVideoCompanion: Boolean = false,
             var sizeBytes: Long = 0L,
             var lastMod: Long = 0L
         )
 
         val grouped = linkedMapOf<String, PairAcc>()
 
-        fun walk(dir: UsbFile, folderLabel: String, depth: Int) {
-            if (depth > 3) return
-            val children = runCatching { dir.listFiles() }.getOrElse { return }
+        fun walk(dir: UsbFile, folderLabel: String) {
+            val children = dir.listFiles()
             for (child in children) {
                 if (child.name.startsWith(".")) continue
                 if (child.isDirectory) {
-                    walk(child, child.name, depth + 1)
+                    walk(child, "$folderLabel/${child.name}")
                 } else {
                     val name = child.name
                     val dot = name.lastIndexOf('.')
@@ -512,16 +507,11 @@ class CameraUsbManager(private val context: Context) {
                     val ext = name.substring(dot + 1).lowercase()
                     val base = name.substring(0, dot)
                     val groupKey = "$folderLabel/${base.uppercase()}"
-
-                    if (ext in VIDEO_EXTS) {
-                        val acc = grouped.getOrPut(groupKey) { PairAcc(base, folderLabel) }
-                        acc.hasVideoCompanion = true
-                        continue
-                    }
                     if (ext !in RAW_EXTS && ext !in JPG_EXTS) continue
 
                     val fullKey = "$folderLabel/$name"
                     mscFileMap[fullKey] = child
+                    scannedFiles[fullKey] = child.length to child.lastModified()
 
                     val acc = grouped.getOrPut(groupKey) { PairAcc(base, folderLabel) }
                     if (ext in RAW_EXTS) {
@@ -536,11 +526,9 @@ class CameraUsbManager(private val context: Context) {
             }
         }
 
-        walk(scanRoot, scanRoot.name.ifBlank { "DCIM" }, 0)
-
-        // Exclude LX3 .MOV video cover thumbnails (e.g. 77KB P1060135.JPG next to P1060135.MOV)
+        walk(scanRoot, "vol$volume/" + scanRoot.name.ifBlank { "DCIM" })
         return grouped.values
-            .filter { acc -> !(acc.hasVideoCompanion && acc.rawPath == null) && (acc.rawPath != null || acc.jpgPath != null) }
+            .filter { acc -> acc.rawPath != null || acc.jpgPath != null }
             .sortedByDescending { it.lastMod }
             .map { acc ->
                 CameraPhotoItem(
@@ -560,9 +548,17 @@ class CameraUsbManager(private val context: Context) {
         val result = mutableListOf<CameraPhotoItem>()
         val storageIds = mtp.storageIds ?: return result
         for (sid in storageIds) {
-            val handles = mtp.getObjectHandles(sid, 0, 0) ?: continue
-            for (h in handles) {
+            val handles = java.util.ArrayDeque<Int>()
+            mtp.getObjectHandles(sid, 0, 0)?.forEach { handles.add(it) }
+            mtp.getObjectHandles(sid, 0, -1)?.forEach { handles.add(it) }
+            val visited = mutableSetOf<Int>()
+            while (handles.isNotEmpty()) {
+                val h = handles.removeFirst()
+                if (!visited.add(h)) continue
                 val info = mtp.getObjectInfo(h) ?: continue
+                if (info.format == MtpConstants.FORMAT_ASSOCIATION) {
+                    mtp.getObjectHandles(sid, 0, h)?.forEach { if (it !in visited) handles.add(it) }; continue
+                }
                 val fmt = info.format
                 val name = info.name ?: continue
                 val lower = name.lowercase()
@@ -584,7 +580,7 @@ class CameraUsbManager(private val context: Context) {
                         rawPath = if (isRaw) name else null,
                         jpgPath = if (!isRaw) name else null,
                         mtpObjectHandle = h,
-                        sizeBytes = info.compressedSize.toLong(),
+                        sizeBytes = info.compressedSizeLong,
                         lastModified = info.dateModified
                     )
                 )
@@ -653,13 +649,14 @@ class CameraUsbManager(private val context: Context) {
                 }
                 PhotoSourceType.USB_MTP -> {
                     val h = item.mtpObjectHandle ?: return@withContext null
-                    val ext = if (item.hasRaw) "rw2" else "jpg"
-                    val outFile = File(cacheDir(), "mtp_${h}_${item.baseName}.$ext")
-                    if (!outFile.exists() || outFile.length() == 0L) {
+                    val ext = (item.rawPath ?: item.jpgPath)?.substringAfterLast('.', "jpg") ?: "jpg"
+                    val name = cachedName("$h:${item.sizeBytes}:${item.lastModified}",item.baseName+"."+ext)
+                    val outFile = File(cacheDir(), "mtp_$name")
+                    if (!outFile.exists() || outFile.length()==0L || (item.sizeBytes>0 && outFile.length()!=item.sizeBytes)) {
                         val ok = usbIoMutex.withLock {
-                            activeMtpDevice?.importFile(h, outFile.absolutePath) == true
+                            item.scanGeneration==generation && activeMtpDevice?.importFile(h, outFile.absolutePath) == true
                         }
-                        if (!ok) return@withContext null
+                        if (!ok) { outFile.delete(); return@withContext null }
                     }
                     outFile to item.hasRaw
                 }
@@ -686,7 +683,7 @@ class CameraUsbManager(private val context: Context) {
         simFileMap[key]?.let { if (it.exists()) return it }
 
         val usbFile = mscFileMap[key] ?: return null
-        val safeName = key.replace('/', '_').replace('\\', '_')
+        val safeName = cachedName("${activeMscDevice?.usbDevice?.deviceId}:${usbFile.lastModified()}:${usbFile.length}",key)
         val outFile = File(cacheDir(), "msc_$safeName")
         if (outFile.exists() && outFile.length() == usbFile.length && usbFile.length > 0L) {
             return outFile
@@ -715,7 +712,7 @@ class CameraUsbManager(private val context: Context) {
 
     private fun materializeSafFile(key: String): File? {
         val uri = safUriMap[key] ?: return null
-        val safeName = key.replace('/', '_').replace('\\', '_')
+        val safeName = cachedName(uri.toString()+":"+DocumentFile.fromSingleUri(context,uri)?.lastModified(),key)
         val outFile = File(cacheDir(), "saf_$safeName")
         if (outFile.exists() && outFile.length() > 0L) return outFile
         return synchronized(safWriteLock) {
@@ -743,10 +740,65 @@ class CameraUsbManager(private val context: Context) {
         }
     }
 
+    private fun cachedName(identity:String,path:String):String {
+        val hash=java.security.MessageDigest.getInstance("SHA-256").digest((identity+"|"+path).toByteArray())
+        return hash.joinToString("") { "%02x".format(it) }+"."+path.substringAfterLast('.', "jpg").filter { it.isLetterOrDigit() }.take(8)
+    }
     private fun cacheDir(): File {
         val dir = File(context.cacheDir, "camera_cache")
         if (!dir.exists()) dir.mkdirs()
         return dir
+    }
+
+    private fun sameFile(item: CameraPhotoItem, path: String): Boolean {
+        val now=when(item.sourceType) {
+            PhotoSourceType.USB_MSC -> simFileMap[path]?.let { it.length() to it.lastModified() }
+                ?: mscFileMap[path]?.let { it.length to it.lastModified() }
+            PhotoSourceType.SAF_TREE -> safUriMap[path]?.let { DocumentFile.fromSingleUri(context,it) }?.let { it.length() to it.lastModified() }
+            PhotoSourceType.USB_MTP -> {
+                val info=item.mtpObjectHandle?.let { activeMtpDevice?.getObjectInfo(it) } ?: return false
+                return info.name==path && info.compressedSizeLong==item.sizeBytes && info.dateModified==item.lastModified
+            }
+            PhotoSourceType.LOCAL_URI -> null
+        }
+        return now!=null && now==scannedFiles[path]
+    }
+    data class DeleteResult(val removed: Int, val failed: Int)
+    suspend fun deleteSelection(selection: List<CameraPhotoItem>): DeleteResult = withContext(Dispatchers.IO) {
+        usbIoMutex.withLock {
+            var removed = 0
+            var failed = 0
+            val snapshot = _photos.value.associateBy { it.id }
+            for (item in selection.distinctBy { it.id }) {
+                val paths = listOfNotNull(item.rawPath,item.jpgPath).distinct()
+                if (item.scanGeneration != generation || snapshot[item.id] != item || !paths.all { runCatching { sameFile(item,it) }.getOrDefault(false) }) {
+                    failed += paths.size.coerceAtLeast(1)
+                    continue
+                }
+                for (path in paths) {
+                    val ok = runCatching {
+                        if (generation != item.scanGeneration) return@runCatching false
+                        when (item.sourceType) {
+                            PhotoSourceType.USB_MSC -> simFileMap[path]?.let { file ->
+                                val root = findSimLx3DcimDir()?.canonicalFile ?: return@let false
+                                file.isFile && file.canonicalFile.toPath().startsWith(root.toPath()) && file.delete()
+                            } ?: mscFileMap[path]?.let { if(it.isDirectory) false else { it.delete(); true } } ?: false
+                            PhotoSourceType.SAF_TREE -> safUriMap[path]?.let {
+                                android.provider.DocumentsContract.deleteDocument(context.contentResolver,it)
+                            } == true
+                            PhotoSourceType.USB_MTP -> item.mtpObjectHandle?.let { h ->
+                                val device = activeMtpDevice ?: return@let false
+                                val info = device.getObjectInfo(h) ?: return@let false
+                                info.name == path && info.dateModified == item.lastModified && device.deleteObject(h)
+                            } == true
+                            PhotoSourceType.LOCAL_URI -> false
+                        }
+                    }.getOrDefault(false)
+                    if (ok) removed++ else failed++
+                }
+            }
+            DeleteResult(removed,failed)
+        }
     }
 
     private fun friendlyName(device: UsbDevice): String {
@@ -763,6 +815,10 @@ class CameraUsbManager(private val context: Context) {
     }
 
     private fun closeAll() {
+        generation++
+        currentTree = null
+        _photos.value = emptyList()
+        scannedFiles.clear()
         mscFileMap.clear()
         simFileMap.clear()
         safUriMap.clear()

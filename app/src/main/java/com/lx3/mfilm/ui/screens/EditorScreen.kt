@@ -107,8 +107,11 @@ fun EditorScreen(
     onUpdateSettings: ((DevelopSettings) -> DevelopSettings) -> Unit,
     onReset: () -> Unit,
     onCompareOriginal: (Boolean) -> Unit,
+    onSaveRecipe: suspend (String) -> String?,
     onExport: () -> Unit
 ) {
+    var naming by remember { mutableStateOf(false) }
+    if(naming) RecipeNameDialog("保存为配方","",onSaveRecipe) { naming=false }
     val activeStock = filmStocks.firstOrNull { it.index == state.settings.filmIndex } ?: filmStocks.first()
     val haptic = LocalHapticFeedback.current
     var zoomScale by remember(state.activePhoto?.id) { mutableFloatStateOf(1f) }
@@ -345,6 +348,7 @@ fun EditorScreen(
                     Spacer(Modifier.width(8.dp))
                 }
 
+                androidx.compose.material3.TextButton(onClick={naming=true},enabled=state.previewBitmap!=null && !state.isLoadingPhoto) { Text("存配方",color=DarkroomColors.AmberAccent) }
                 Button(
                     onClick = onExport,
                     enabled = !state.isExporting && state.previewBitmap != null,

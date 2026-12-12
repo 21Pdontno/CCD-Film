@@ -34,6 +34,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import com.lx3.mfilm.settings.RecipeStore
+import com.lx3.mfilm.settings.FilmRecipe
 import com.lx3.mfilm.nativebridge.PhotoEditor
 import com.lx3.mfilm.model.FaceRegion
 import kotlinx.coroutines.ensureActive
@@ -88,6 +90,40 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val appContext = application.applicationContext
     val usbManager = CameraUsbManager(appContext)
+    private val recipeStore = RecipeStore(appContext)
+    val recipes = MutableStateFlow(recipeStore.list())
+    private var batchSampleCamera=""
+    private var batchSampleExif=""
+    private var batchRecipe: FilmRecipe? = null
+    suspend fun saveRecipe(name:String): String? = runCatching {
+        val settings=_editorState.value.settings
+        val film=_filmStocks.value.firstOrNull { it.index==settings.filmIndex }?.displayName
+        recipes.value=withContext(Dispatchers.IO) {
+            val cube=if(settings.filmIndex==-1) NativeFilmEngine.storeActiveCube(appContext) else null
+            recipeStore.save(name,settings,cube,film)
+            recipeStore.list()
+        }
+        showToast("配方已保存")
+    }.exceptionOrNull()?.message
+    suspend fun renameRecipe(id:String,name:String): String? = runCatching {
+        recipes.value=withContext(Dispatchers.IO) { recipeStore.rename(id,name); recipeStore.list() }
+    }.exceptionOrNull()?.message
+    fun chooseBatchRecipe(recipe:FilmRecipe?) { batchRecipe=recipe }
+
+    fun deleteSelected(items: List<CameraPhotoItem>) {
+        if(items.isEmpty() || _batchProgress.value!=null) return
+        _batchProgress.value="正在删除所选原片…"
+        viewModelScope.launch {
+            try {
+                val result=usbManager.deleteSelection(items)
+                _batchSelectedIds.value=emptySet()
+                thumbCache.evictAll(); _thumbnails.value=emptyMap()
+                usbManager.refresh()
+                showToast("已删除 ${result.removed} 个文件" + if(result.failed>0) "，${result.failed} 个未删除（只读或连接已变化）" else "")
+            } catch(e:Exception) { showToast("删除或刷新失败：${e.message}") }
+            finally { _batchProgress.value=null }
+        }
+    }
     private val settingsRepo = AppSettingsRepository(appContext)
 
     val connectionState: StateFlow<CameraConnectionState> = usbManager.connectionState
@@ -455,6 +491,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // --- Batch Export Sheet ---
 
     fun openBatchExportSheet() {
+        batchRecipe=null
         _showBatchExportSheet.value = true
         pickRandomBatchSample(
             filmIndex = _editorState.value.settings.filmIndex,
@@ -515,7 +552,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     return@withContext null
                 }
                 val dateStr = ExifExporter.extractCaptureDateText(pair.first, _preferences.value.dateStampFormat)
-                h to dateStr
+                h to Triple(dateStr,ExifExporter.extractCameraModelLabel(pair.first),ExifExporter.extractExifSummary(pair.first))
             }
             if (loaded != null) {
                 if (!_showBatchExportSheet.value) {
@@ -524,7 +561,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 if (batchSampleHandle != 0L) NativeFilmEngine.releaseHandle(batchSampleHandle)
                 batchSampleHandle = loaded.first
-                batchSampleDateText = loaded.second
+                batchSampleDateText = loaded.second.first
+                batchSampleCamera = loaded.second.second
+                batchSampleExif = loaded.second.third
                 _isLoadingBatchPreview.value = false
                 renderBatchSamplePreview(latestBatchFilmIndex, latestBatchPaper, latestBatchDateStamp)
             } else {
@@ -544,25 +583,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         val h = batchSampleHandle
         if (h == 0L) return
+        val recipe = batchRecipe
+        val settings=(recipe?.settings ?: DevelopSettings()).copy(filmIndex=filmIndex,printPaper=printPaper,dateStampEnabled=dateStampEnabled)
         batchPreviewJob?.cancel()
         batchPreviewJob = viewModelScope.launch(Dispatchers.Default) {
             val sz = NativeFilmEngine.getImageSize(h) ?: return@launch
-            val bmp = Bitmap.createBitmap(sz.first, sz.second, Bitmap.Config.ARGB_8888)
-            val ok = NativeFilmEngine.render(
-                handle = h,
-                settings = DevelopSettings(
-                    filmIndex = filmIndex,
-                    printPaper = printPaper,
-                    dateStampEnabled = dateStampEnabled
-                ),
-                bypassOriginal = false,
-                outBitmap = bmp
-            )
+            var bmp = Bitmap.createBitmap(sz.first, sz.second, Bitmap.Config.ARGB_8888)
+            val ok = NativeFilmEngine.renderRecipe(appContext,recipe?.cube,h,settings,bmp)
             if (ok) {
+                val a=settings.adjustments
+                val face=if(a.smooth>0 || a.slim>0) detectFace(h) else null
+                bmp=PhotoEditor.apply(bmp,a,face)
                 if (dateStampEnabled && batchSampleDateText.isNotEmpty()) {
                     ExifExporter.drawDateStamp(bmp, batchSampleDateText)
                 }
-                _batchPreviewBitmap.value = bmp
+                val previewStock=_filmStocks.value.firstOrNull { it.index==filmIndex }
+                val framed=FrameRenderer.applyFrame(appContext,bmp,settings.frameStyle,FrameMetadata(cameraModel=batchSampleCamera,exifSummary=batchSampleExif,filmCode=previewStock?.codeLabel ?: recipe?.filmName.orEmpty(),filmName=previewStock?.displayName ?: recipe?.filmName.orEmpty(),dateText=batchSampleDateText,cropOffsetX=a.frameX,cropOffsetY=a.frameY,cropZoom=a.frameZoom))
+                if(framed!==bmp) bmp.recycle()
+                withContext(Dispatchers.Main.immediate) { ensureActive(); _batchPreviewBitmap.value=framed }
             } else {
                 bmp.recycle()
             }
@@ -617,7 +655,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun scanUsbCamera() {
         viewModelScope.launch {
-            usbManager.connectAndScan()
+            _batchSelectedIds.value=emptySet()
+            thumbCache.evictAll(); _thumbnails.value=emptyMap()
+            usbManager.refresh()
         }
     }
 
@@ -626,9 +666,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             runCatching {
                 appContext.contentResolver.takePersistableUriPermission(
                     treeUri,
-                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION
                 )
             }
+            runCatching { appContext.contentResolver.takePersistableUriPermission(treeUri,android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
             updatePreferences { it.copy(lastSafTreeUri = treeUri.toString()) }
             usbManager.connectSafTree(treeUri)
         }
@@ -808,8 +849,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val dateText = ExifExporter.extractCaptureDateText(file, _preferences.value.dateStampFormat)
         val camModel = ExifExporter.extractCameraModelLabel(file)
         val exifSum = ExifExporter.extractExifSummary(file)
+        val face = detectFace(handle)
+        return LoadedPreviewMeta(file, handle, isRaw, dimText, dateText, camModel, exifSum, face)
+    }
+
+    private fun detectFace(handle: Long): FaceRegion? {
         val mini = NativeFilmEngine.createMiniHandle(handle, 400)
-        val face = try {
+        return try {
             NativeFilmEngine.getImageSize(mini)?.let { (w,h) ->
                 val bmp = Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888)
                 try {
@@ -821,7 +867,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 } finally { bmp.recycle() }
             }
         } finally { if (mini != 0L) NativeFilmEngine.releaseHandle(mini) }
-        return LoadedPreviewMeta(file, handle, isRaw, dimText, dateText, camModel, exifSum, face)
     }
 
     private fun commitLoadedPreview(loaded: LoadedPreviewMeta) {
@@ -1042,31 +1087,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val items = if (ids.isNotEmpty()) allPhotos.filter { it.id in ids } else allPhotos
         if (items.isEmpty()) return
 
+        val recipe=batchRecipe
         closeBatchExportSheet()
-        val settings = DevelopSettings(
+        val settings = (recipe?.settings ?: DevelopSettings()).copy(
             filmIndex = filmIndex,
             printPaper = printPaper,
-            frameStyle = frameStyle,
+            frameStyle = recipe?.settings?.frameStyle ?: frameStyle,
             dateStampEnabled = dateStampEnabled
         )
         val prefs = _preferences.value
-        val stock = _filmStocks.value.firstOrNull { it.index == filmIndex }
-            ?: _filmStocks.value.first()
-        val label = if (printPaper == PrintPaperProfile.STANDARD) stock.shortName else "${stock.shortName} · ${printPaper.shortLabel}"
+        val baseStock = _filmStocks.value.firstOrNull { it.index == filmIndex } ?: _filmStocks.value.first()
+        val stock = if(filmIndex==-1 && recipe?.filmName!=null) baseStock.copy(index=-1,displayName=recipe.filmName,shortName=recipe.filmName,codeLabel=recipe.filmName.take(10)) else baseStock
+        val label = recipe?.name ?: if (printPaper == PrintPaperProfile.STANDARD) stock.shortName else "${stock.shortName} · ${printPaper.shortLabel}"
         val cleanFolder = subFolder.trim()
 
         viewModelScope.launch {
             var okCount = 0
             for ((idx, item) in items.withIndex()) {
                 _batchProgress.value = "正在显影 ${idx + 1}/${items.size} · ${item.baseName}"
-                val ok = withContext(Dispatchers.IO) {
+                val ok = try { withContext(Dispatchers.IO) {
                     NativeFilmEngine.ensureInitialized(appContext)
                     val pair = usbManager.materializePhotoFile(item, preferRaw = prefs.preferRaw)
                         ?: return@withContext false
                     exportFileFullResolution(
-                        pair.first, pair.second, item.baseName, settings, stock, prefs, cleanFolder
+                        pair.first, pair.second, item.baseName, settings, stock, prefs, cleanFolder, cube=recipe?.cube, detectPortrait=true
                     ).isSuccess
                 }
+                } catch(e:kotlinx.coroutines.CancellationException) { throw e } catch(e:Exception) { false }
                 if (ok) okCount++
             }
             _batchProgress.value = null
@@ -1084,7 +1131,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         stock: FilmStock,
         prefs: AppPreferences,
         subFolder: String = "",
-        face: FaceRegion? = null
+        face: FaceRegion? = null, cube:String? = null, detectPortrait:Boolean=false
     ): Result<Uri> {
         var fullHandle = 0L
         var outBmp: Bitmap? = null
@@ -1104,14 +1151,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val sz = NativeFilmEngine.getImageSize(fullHandle)
                 ?: return Result.failure(IllegalStateException("无法获取图像尺寸"))
             outBmp = Bitmap.createBitmap(sz.first, sz.second, Bitmap.Config.ARGB_8888)
-            val ok = NativeFilmEngine.render(
-                handle = fullHandle,
-                settings = settings,
-                bypassOriginal = false,
-                outBitmap = outBmp
-            )
+            val ok = NativeFilmEngine.renderRecipe(appContext,cube,fullHandle,settings,outBmp)
             if (!ok) return Result.failure(IllegalStateException("显影渲染失败"))
-            outBmp = PhotoEditor.apply(outBmp,settings.adjustments,face)
+            val a=settings.adjustments
+            val detected=if(detectPortrait && (a.smooth>0 || a.slim>0)) detectFace(fullHandle) else face
+            outBmp = PhotoEditor.apply(outBmp,a,detected)
             ExifExporter.saveJpegWithPreferences(
                 context = appContext,
                 bitmap = outBmp,

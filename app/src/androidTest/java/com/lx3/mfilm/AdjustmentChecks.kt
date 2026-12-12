@@ -10,15 +10,21 @@ import com.lx3.mfilm.export.*
 import java.io.File
 
 class AdjustmentChecks : Instrumentation() {
+    private var recipeUi = false
+    private var cameraRecipes = false
     private var gestures = false
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
+        recipeUi=arguments?.getString("recipeUi")=="true"
+        cameraRecipes = arguments?.getString("cameraRecipes")=="true"
         gestures = arguments?.getString("gestures") == "true"
         start()
     }
     override fun onStart() {
         val result = Bundle()
         try {
+            if(recipeUi) { verifyEditorGestures(this,true); result.putString("stream","PASS: save recipe, rename, batch vs single JPEG, deletion cancel and confirm"); finish(Activity.RESULT_OK,result); return }
+            if(cameraRecipes) { verifyCameraRecipes(this); result.putString("stream","PASS: full scan, refresh, file-pair delete, stale confirmation, persisted recipe and rename"); finish(Activity.RESULT_OK,result); return }
             if (gestures) {
                 verifyEditorGestures(this)
                 result.putString("stream","PASS: editor frame selection, two-finger zoom, one-finger pan and three JPEG exports")

@@ -1,5 +1,7 @@
 package com.lx3.mfilm.ui.screens
 
+import kotlinx.coroutines.launch
+import com.lx3.mfilm.settings.FilmRecipe
 import android.graphics.Bitmap
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -103,11 +105,21 @@ fun CameraTabScreen(
     onToggleBatchSelect: (String) -> Unit,
     onSelectAllBatch: () -> Unit,
     onClearBatchSelection: () -> Unit,
+    onDeletePhotos: (List<CameraPhotoItem>) -> Unit,
     onOpenBatchExport: () -> Unit,
     onPickCameraFolder: () -> Unit,
     onPickLocalPhoto: () -> Unit,
     onRefreshUsb: () -> Unit
 ) {
+    var deleting by remember { mutableStateOf<List<CameraPhotoItem>>(emptyList()) }
+    if(deleting.isNotEmpty()){
+        val count=deleting.sumOf { listOfNotNull(it.rawPath,it.jpgPath).size }
+        androidx.compose.material3.AlertDialog(onDismissRequest={deleting=emptyList()},
+            title={Text("从相机或存储卡删除原片？")},
+            text={Text("已选 ${deleting.size} 张，共 $count 个文件。成对的 RAW 和 JPEG 将一起删除，此操作无法撤销。")},
+            confirmButton={ androidx.compose.material3.TextButton(onClick={val confirmed=deleting; deleting=emptyList(); onDeletePhotos(confirmed)}) { Text("确认删除",color=Color.Red) } },
+            dismissButton={ androidx.compose.material3.TextButton(onClick={deleting=emptyList()}) { Text("取消") } })
+    }
     val isSelecting = batchSelectedIds.isNotEmpty()
 
     Box(modifier = Modifier.fillMaxSize().background(DarkroomColors.BgGround)) {
@@ -208,6 +220,7 @@ fun CameraTabScreen(
                 )
             }
 
+            if(isSelecting && batchProgress==null) androidx.compose.material3.TextButton(onClick={deleting=photos.filter { it.id in batchSelectedIds }}) { Text("删除所选原片",color=Color(0xFFFF9284)) }
             // Batch progress strip
             if (batchProgress != null) {
                 Surface(
@@ -580,6 +593,9 @@ private fun EmptyCameraView(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BatchExportBottomSheet(
+    recipes: List<FilmRecipe>,
+    onRecipe: (FilmRecipe?) -> Unit,
+    onRename: suspend (String,String) -> String?,
     photoCount: Int,
     filmStocks: List<FilmStock>,
     preferences: AppPreferences,
@@ -595,6 +611,10 @@ fun BatchExportBottomSheet(
     onConfirmExport: (Int, PrintPaperProfile, Boolean, String) -> Unit,
     onDismiss: () -> Unit
 ) {
+    var chosenId by remember { mutableStateOf<String?>(null) }
+    val chosen=recipes.find { it.id==chosenId }
+    var renaming by remember { mutableStateOf(false) }
+    if(renaming && chosen!=null) RecipeNameDialog("配方改名",chosen.name,{onRename(chosen.id,it)}) {renaming=false}
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var selectedFilmIdx by remember { mutableIntStateOf(initialFilmIndex) }
     var selectedPaper by remember { mutableStateOf(initialPaper) }
@@ -654,6 +674,22 @@ fun BatchExportBottomSheet(
 
             Spacer(Modifier.height(10.dp))
 
+            Text("配方",color=DarkroomColors.TextPrimary,fontWeight=FontWeight.Bold)
+            if(recipes.isEmpty()) Text("在单张编辑页点「存配方」，这里就能套用。",color=DarkroomColors.TextSecondary,fontSize=12.sp)
+            else LazyRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                item { androidx.compose.material3.FilterChip(selected=chosen==null,onClick={
+                    chosenId=null;onRecipe(null);selectedFilmIdx=initialFilmIndex;selectedPaper=initialPaper;dateStampEnabled=preferences.defaultDateStamp
+                    onRenderSample(selectedFilmIdx,selectedPaper,dateStampEnabled)
+                },label={Text("手动")}) }
+                items(recipes,key={ it.id }) { recipe ->
+                    androidx.compose.material3.FilterChip(selected=chosenId==recipe.id,onClick={
+                        chosenId=recipe.id;onRecipe(recipe);selectedFilmIdx=recipe.settings.filmIndex;selectedPaper=recipe.settings.printPaper;dateStampEnabled=recipe.settings.dateStampEnabled
+                        onRenderSample(selectedFilmIdx,selectedPaper,dateStampEnabled)
+                    },label={Text(recipe.name)})
+                }
+            }
+            if(chosen!=null) androidx.compose.material3.TextButton(onClick={renaming=true}) { Text("改名 · "+chosen.name) }
+
             // Random Sample Live Preview Card
             Box(
                 modifier = Modifier
@@ -667,7 +703,7 @@ fun BatchExportBottomSheet(
                     Image(
                         bitmap = previewBitmap.asImageBitmap(),
                         contentDescription = "样张预览",
-                        contentScale = ContentScale.Crop,
+                        contentScale = ContentScale.Fit,
                         modifier = Modifier.fillMaxSize()
                     )
                 }
@@ -956,4 +992,18 @@ fun BatchExportBottomSheet(
             Spacer(Modifier.height(10.dp))
         }
     }
+}
+@Composable
+internal fun RecipeNameDialog(title:String, initial:String, submit:suspend (String)->String?, dismiss:()->Unit) {
+    var name by remember(initial) { mutableStateOf(initial) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    val scope=androidx.compose.runtime.rememberCoroutineScope()
+    androidx.compose.material3.AlertDialog(onDismissRequest=dismiss,title={Text(title)},
+        text={Column {
+            androidx.compose.material3.OutlinedTextField(name,{ name=it.take(40);error=null },singleLine=true,label={Text("配方名称")},isError=error!=null)
+            error?.let { Text(it,color=Color.Red) }
+        }},
+        confirmButton={ androidx.compose.material3.TextButton(enabled=name.isNotBlank() && !busy,onClick={busy=true;scope.launch { try { error=submit(name);if(error==null)dismiss() } finally { busy=false } }}) {Text("确定")} },
+        dismissButton={ androidx.compose.material3.TextButton(onClick=dismiss) { Text("取消") } })
 }

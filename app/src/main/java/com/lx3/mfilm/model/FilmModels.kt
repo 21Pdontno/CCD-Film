@@ -186,6 +186,7 @@ data class CameraPhotoItem(
     val rawPath: String? = null,
     val jpgPath: String? = null,
     val mtpObjectHandle: Int? = null,
+    val scanGeneration: Long = 0,
     val localUri: Uri? = null,
     val sizeBytes: Long = 0L,
     val lastModified: Long = 0L

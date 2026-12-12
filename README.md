@@ -47,6 +47,8 @@ Compare the standard scan with nine print profiles. Keep the stock and exposure 
 
 </details>
 
+Long-press a photo to select multiple originals. The delete action asks for confirmation with both photo and file counts. Paired RAW and JPEG files are removed together. Matching video files are retained. Refresh the current source after shooting. Read-only mounts can refuse deletion.
+
 ### Import from a phone, card or camera
 
 | Source | How to open it |
@@ -77,7 +79,7 @@ Portrait controls detect one face on device for subtle smoothing and jaw slimmin
 
 **Finish a single print.** Open Frames to try a gallery border with EXIF, an instant-photo mount, Polaroid 600, a sprocket-edged 35mm strip or a slide mount. Drag and pinch to position the subject, then choose whether to include lettering or a date stamp.
 
-**Give a shoot a consistent look.** Select photos in the camera browser or export the whole set. Preview a sample and choose one stock, print profile, frame and date-stamp setting for the batch. Other development adjustments use their defaults. The app reports how many images were saved. On Android 10 and later, you can name a subfolder under `Pictures/CCD-Film`.
+**Give a shoot a consistent look.** Select photos in the camera browser or export the whole set. Preview a sample and choose one stock, print profile, frame and date-stamp setting for the batch. Manual mode uses the default development adjustments. To reuse a complete edit, save a named recipe from the single-photo editor and select it in the batch sheet, where you can also rename it. Crop and frame offsets carry over. The app detects a new face per photo and reuses the manual waist position. The app reports how many images were saved. On Android 10 and later, you can name a subfolder under `Pictures/CCD-Film`.
 
 **Choose what travels with the picture.** JPEG quality ranges from 75 to 100. Preserving EXIF can copy GPS coordinates when the source contains them. To share a photo without its shooting location, turn off EXIF preservation before exporting. Writing the film name is a separate setting.
 
