@@ -261,49 +261,71 @@ Java_com_lx3_mfilm_nativebridge_NativeFilmEngine_nativeReleaseImage(
 
 } // extern "C"
 
-// RGBA display-space adjustments. Preserve unmodified neighbours in a one-row buffer.
-extern "C" JNIEXPORT void JNICALL
-Java_com_lx3_mfilm_nativebridge_PhotoEditor_nativeTone(JNIEnv* env, jobject, jobject bitmap, jfloatArray params) {
-    float p[12];
-    if (env->GetArrayLength(params) != 12) return;
-    env->GetFloatArrayRegion(params,0,12,p);
-    AndroidBitmapInfo info{};
-    if (AndroidBitmap_getInfo(env,bitmap,&info) || info.format != ANDROID_BITMAP_FORMAT_RGBA_8888) return;
-    std::vector<uint8_t> above(info.stride), current(info.stride);
-    void* data = nullptr;
-    if (AndroidBitmap_lockPixels(env,bitmap,&data)) return;
-    const int w=info.width, h=info.height;
-    auto base=static_cast<uint8_t*>(data);
-    std::memcpy(above.data(),base,info.stride);
-    const float eye=p[11]*w;
-    for(int y=0;y<h;++y){
-        auto row=base+y*info.stride;
-        std::memcpy(current.data(),row,info.stride);
-        auto below=y+1<h ? row+info.stride : current.data();
-        for(int x=0;x<w;++x){
-            int i=x*4;
-            auto c=current.data()+i;
-            const float l=(.2126f*c[0]+.7152f*c[1]+.0722f*c[2])/255.f;
+// Prepare an independent linear RGB source; preserve RAW headroom, metering and grain seed.
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_lx3_mfilm_nativebridge_PhotoEditor_nativePrepare(JNIEnv* env, jobject, jlong handle, jfloatArray values) {
+    const auto src = acquireImage(handle);
+    if (!src || env->GetArrayLength(values) != 24) return 0;
+    float p[24];
+    env->GetFloatArrayRegion(values, 0, 24, p);
+    const int w = src->width, h = src->height;
+    const float ratio = p[18] > 0 ? p[18] : float(w)/h;
+    const int cw = std::clamp(int(std::lround(std::min(float(w),h*ratio)/p[19])),1,w);
+    const int ch = std::clamp(int(std::lround(std::min(float(h),w/ratio)/p[19])),1,h);
+    const int left = std::clamp(int(std::lround((w-cw)*(1-p[20])*.5f)),0,w-cw);
+    const int top = std::clamp(int(std::lround((h-ch)*(1-p[21])*.5f)),0,h-ch);
+    try {
+        auto out = std::make_shared<lx3::LinearImage>();
+        out->width=cw; out->height=ch; out->fromRaw=src->fromRaw; out->autoEv=src->autoEv; out->seed=src->seed;
+        out->lin.resize(size_t(cw)*ch*3);
+        const float eye=p[11]*w;
+        auto pixel=[&](int x,int y){ return &src->lin[(size_t(y)*w+x)*3]; };
+        for (int y=0;y<ch;++y) for (int x=0;x<cw;++x) {
+            const int sy=top+y;
+            float sx=float(left+x);
+            if (p[16]>0 && eye>1) {
+                float shift=0;
+                for(int j=12;j<=14;j+=2){
+                    const float weight=std::max(0.f,1-std::hypot(sx-p[j]*w,sy-p[j+1]*h)/(1.1f*eye));
+                    shift+=(p[9]-p[j])*w*.16f*p[16]*weight*weight;
+                }
+                sx-=shift;
+            }
+            if (p[17]>0) {
+                const float dx=(sx-p[22]*w)/(.30f*w), dy=(sy-p[23]*h)/(.22f*h);
+                const float weight=std::max(0.f,1-dx*dx-dy*dy);
+                sx+=(sx-p[22]*w)*.30f*p[17]*weight*weight;
+            }
+            sx=std::clamp(sx,0.f,float(w-1));
+            const int ix=int(sx), jx=std::min(ix+1,w-1);
+            const auto a=pixel(ix,sy), b=pixel(jx,sy);
+            float c[3];
+            for(int k=0;k<3;++k) c[k]=(a[k]+(b[k]-a[k])*(sx-ix))/4096.f;
+            const float lum=.2126f*c[0]+.7152f*c[1]+.0722f*c[2];
+            const float l=std::min(lum,1.f);
             const float mid=4*l*(1-l);
             const float delta=mid*(.22f*p[0]+.16f*p[1]*(1.4f-l))
                 +.45f*p[6]*(1-l)*(1-l)*std::min(1.f,l*8)
-                +.45f*p[5]*l*l*std::min(1.f,(1-l)*8)
-                +(l-.5f)*.75f*p[2];
-            const float chroma=(*std::max_element(c,c+3)-*std::min_element(c,c+3))/255.f;
+                +.45f*p[5]*l*l*std::min(1.f,(1-l)*8)+(lum-.5f)*.75f*p[2];
+            const float chroma=std::min(1.f,*std::max_element(c,c+3)-*std::min_element(c,c+3));
             const float sat=1+p[3]+p[4]*(1-chroma)*(1-chroma)*.8f;
             float smooth=0;
             if(p[8]>0 && eye>1){
-                float dx=(x-p[9]*w)/(1.08f*eye),dy=(y-p[10]*h-.30f*eye)/(1.45f*eye);
+                const float dx=(sx-p[9]*w)/(1.08f*eye),dy=(sy-p[10]*h-.30f*eye)/(1.45f*eye);
                 smooth=p[8]*std::clamp(2*(1-dx*dx-dy*dy),0.f,1.f);
             }
             for(int k=0;k<3;++k){
-                const float avg=.25f*(current[4*std::max(0,x-1)+k]+current[4*std::min(w-1,x+1)+k]+above[i+k]+below[i+k]);
-                const float detail=c[k]-avg;
-                const float correction=detail*(1.6f*p[7]-smooth*std::max(0.f,1-std::abs(detail)/16));
-                row[i+k]=static_cast<uint8_t>(std::clamp(255*(l+delta)+(c[k]-255*l)*sat+correction,0.f,255.f)+.5f);
+                float detail=0;
+                if(smooth>0 || p[7]>0){
+                    const float avg=(pixel(std::max(0,ix-1),sy)[k]+pixel(jx,sy)[k]+
+                        pixel(ix,std::max(0,sy-1))[k]+pixel(ix,std::min(h-1,sy+1))[k])/(4.f*4096);
+                    const float d=c[k]-avg;
+                    detail=d*(1.6f*p[7]-smooth*std::max(0.f,1-std::abs(d)*16));
+                }
+                out->lin[(size_t(y)*cw+x)*3+k]=uint16_t(std::lround(std::clamp(
+                    (lum+delta+(c[k]-lum)*sat+detail)*4096.f,0.f,65535.f)));
             }
         }
-        current.swap(above);
-    }
-    AndroidBitmap_unlockPixels(env,bitmap);
+        return registerImage(out);
+    } catch(const std::bad_alloc&) { return 0; }
 }

@@ -44,58 +44,23 @@ object PhotoEditor {
         }
     }
 
-    // Takes ownership of the mutable render bitmap, returning the final image.
-    fun apply(src: Bitmap, a: PhotoAdjustments, face: FaceRegion?): Bitmap {
-        val w = src.width
-        val h = src.height
-        var img = src
-        if (a.smooth != 0f || a.sharpness != 0f || a.contrast != 0f || a.brilliance != 0f ||
-            a.brightness != 0f || a.saturation != 0f || a.vibrance != 0f || a.highlights != 0f || a.shadows != 0f) {
-            nativeTone(src, floatArrayOf(a.brightness,a.brilliance,a.contrast,a.saturation,a.vibrance,
-                a.highlights,a.shadows,a.sharpness,a.smooth,face?.x ?: -10f,face?.y ?: -10f,face?.eyeSpan ?: 0f))
-        }
-        if ((face != null && a.slim > 0f) || a.waist > 0f) {
-            val n = 80
-            val mesh = FloatArray(2*(n+1)*(n+1))
-            var i = 0
-            for (row in 0..n) for (col in 0..n) {
-                val x = w * col.toFloat()/n
-                val y = h * row.toFloat()/n
-                fun shift(cx: Float, cy: Float, rx: Float, ry: Float, strength: Float): Float {
-                    val dx = x-cx
-                    val d = (dx/rx)*(dx/rx) + ((y-cy)/ry)*((y-cy)/ry)
-                    return -dx * (1f-d).coerceAtLeast(0f).let { it*it } * strength
-                }
-                var dx = 0f
-                if (face != null && face.eyeSpan > 0f && a.slim > 0f) {
-                    val e = face.eyeSpan*w
-                    // Landmark-centred radial falloff, following GPUPixel's contour-warp approach.
-                    fun jawOffset(jx: Float, jy: Float): Float {
-                        val radius = 1.10f*e
-                        val distance = hypot(x-jx*w, y-jy*h)
-                        val weight = (1-distance/radius).coerceAtLeast(0f)
-                        return (face.x-jx)*w*.16f*a.slim*weight*weight
-                    }
-                    dx += jawOffset(face.leftJawX,face.leftJawY)+jawOffset(face.rightJawX,face.rightJawY)
-                }
-                if (a.waist > 0f) dx += shift(a.waistX*w,a.waistY*h,.30f*w,.22f*h,.30f*a.waist)
-                mesh[i++] = if (col==0 || col==n || row==0 || row==n) x else x+dx
-                mesh[i++] = y
-            }
-            img = Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888)
-            Canvas(img).drawBitmapMesh(src,n,n,mesh,0,null,0,Paint(Paint.FILTER_BITMAP_FLAG))
-            src.recycle()
-        }
-        if (a.ratio == 0f && a.zoom == 1f) return img
-        val ratio = if (a.ratio > 0f) a.ratio else w.toFloat()/h
-        val cw = (minOf(w.toFloat(), h*ratio)/a.zoom).roundToInt().coerceIn(1,w)
-        val ch = (minOf(h.toFloat(), w/ratio)/a.zoom).roundToInt().coerceIn(1,h)
-        val left = ((w-cw)*(1-a.x)/2).roundToInt().coerceIn(0,w-cw)
-        val top = ((h-ch)*(1-a.y)/2).roundToInt().coerceIn(0,h-ch)
-        val crop = Bitmap.createBitmap(img,left,top,cw,ch)
-        if (crop !== img) img.recycle()
-        return crop
+    internal fun renderSource(handle: Long, a: PhotoAdjustments, face: FaceRegion?,
+                              original: Boolean, render: (Long, Bitmap) -> Boolean): Bitmap? {
+        val neutral = a.copy(frameX=0f,frameY=0f,frameZoom=1f)==PhotoAdjustments()
+        val prepared = if(original || neutral) handle else nativePrepare(handle,floatArrayOf(
+            a.brightness,a.brilliance,a.contrast,a.saturation,a.vibrance,a.highlights,a.shadows,
+            a.sharpness,a.smooth,face?.x ?: 0f,face?.y ?: 0f,face?.eyeSpan ?: 0f,
+            face?.leftJawX ?: 0f,face?.leftJawY ?: 0f,face?.rightJawX ?: 0f,face?.rightJawY ?: 0f,
+            a.slim,a.waist,a.ratio,a.zoom,a.x,a.y,a.waistX,a.waistY))
+        if(prepared==0L) return null
+        try {
+            val (w,h)=NativeFilmEngine.getImageSize(prepared) ?: return null
+            val output=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888)
+            if(render(prepared,output)) return output
+            output.recycle()
+            return null
+        } finally { if(prepared!=handle) NativeFilmEngine.releaseHandle(prepared) }
     }
 
-    private external fun nativeTone(bitmap: Bitmap, parameters: FloatArray)
+    private external fun nativePrepare(handle:Long, parameters:FloatArray):Long
 }

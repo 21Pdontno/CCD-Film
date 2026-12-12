@@ -71,7 +71,7 @@ Pick a stock for the base colour, then adjust exposure, warmth and tint. For a n
 
 ## Single-photo adjustments
 
-Open **调节 (Adjust)** in the editor. Crop to the original aspect ratio, 1:1, 4:5, 3:2 or 16:9, drag to recompose, and pinch to zoom. With a frame selected the same gestures move the photo inside its aperture. Light and colour controls cover exposure, brightness, brilliance, contrast, saturation, vibrance, highlights, shadows, warmth and tint. Sharpening is under Details.
+Open **调节 (Adjust)** in the editor. Portrait retouching, basic adjustments and cropping work on the linear source before film development and grain. Dates and frames are composited afterwards. Single-photo and recipe exports follow the same order. Crop to the original aspect ratio, 1:1, 4:5, 3:2 or 16:9, drag to recompose, and pinch to zoom. With a frame selected the same gestures move the photo inside its aperture. Light and colour controls cover exposure, brightness, brilliance, contrast, saturation, vibrance, highlights, shadows, warmth and tint. Sharpening is under Details.
 
 Portrait controls detect one face on device for subtle smoothing and jaw slimming. A separate local waist adjustment has a manually positioned centre. All three effects start at zero. Check nearby lines and fabric patterns when increasing the strength. The frame picker also includes a portrait mount extracted from a nineteenth-century albumen print scan.
 

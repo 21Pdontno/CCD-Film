@@ -32,11 +32,35 @@ class AdjustmentChecks : Instrumentation() {
                 return
             }
             NativeFilmEngine.ensureInitialized(targetContext)
+            fun base(src:Bitmap,a:PhotoAdjustments,face:FaceRegion?):Bitmap {
+                val h=NativeFilmEngine.loadBitmapToHandle(src)
+                try { return checkNotNull(PhotoEditor.renderSource(h,a,face,false) { raw,out ->
+                    NativeFilmEngine.render(raw,DevelopSettings(),true,out)
+                }) } finally { NativeFilmEngine.releaseHandle(h) }
+            }
+            fun reference(src:Bitmap):Bitmap {
+                val out=Bitmap.createBitmap(src.width,src.height,Bitmap.Config.ARGB_8888)
+                val h=NativeFilmEngine.loadBitmapToHandle(src)
+                try { check(NativeFilmEngine.render(h,DevelopSettings(),true,out));return out } finally { NativeFilmEngine.releaseHandle(h) }
+            }
+            val flat=Bitmap.createBitmap(400,400,Bitmap.Config.ARGB_8888).apply { eraseColor(Color.rgb(150,130,110)) }
+            val flatHandle=NativeFilmEngine.loadBitmapToHandle(flat)
+            try {
+                val region=FaceRegion(.5f,.4f,.2f,.35f,.55f,.65f,.55f)
+                fun film(a:PhotoAdjustments,grain:Float)=checkNotNull(PhotoEditor.renderSource(flatHandle,a,region,false) { raw,out ->
+                    NativeFilmEngine.render(raw,DevelopSettings(grainScale=grain),false,out)
+                })
+                val baseline=film(PhotoAdjustments(),2f)
+                check(!baseline.sameAs(film(PhotoAdjustments(),0f))) { "Fixture must actually contain film grain" }
+                check(baseline.sameAs(film(PhotoAdjustments(smooth=1f,sharpness=1f,slim=.8f,waist=.8f),2f))) {
+                    "Retouch modified downstream film grain on a flat base"
+                }
+            } finally { NativeFilmEngine.releaseHandle(flatHandle); flat.recycle() }
             val image = context.assets.open("weber.jpg").use { BitmapFactory.decodeStream(it) }
             val face = checkNotNull(PhotoEditor.locateFace(targetContext,image)) { "No landmarks on portrait fixture" }
             val options = listOf(PhotoAdjustments(), PhotoAdjustments(smooth=.7f),PhotoAdjustments(slim=.8f))
-            val variants = options.map { PhotoEditor.apply(image.copy(Bitmap.Config.ARGB_8888,true),it,face) }
-            check(image.sameAs(variants[0]))
+            val variants = options.map { base(image.copy(Bitmap.Config.ARGB_8888,true),it,face) }
+            check(reference(image).sameAs(variants[0]))
             check(!variants[1].sameAs(variants[0]) && !variants[2].sameAs(variants[0]))
             for (i in 1..2) check(variants[i].getPixel(4,4)==variants[0].getPixel(4,4))
             val example=File(targetContext.filesDir,"adjustment-example.jpg")
@@ -48,7 +72,7 @@ class AdjustmentChecks : Instrumentation() {
                 val sheet=Bitmap.createBitmap(input.width*samples.size,input.height,Bitmap.Config.ARGB_8888)
                 val canvas=Canvas(sheet)
                 samples.forEachIndexed { index,settings ->
-                    val b=PhotoEditor.apply(input.copy(Bitmap.Config.ARGB_8888,true),settings,region)
+                    val b=base(input.copy(Bitmap.Config.ARGB_8888,true),settings,region)
                     canvas.drawBitmap(b,index*input.width.toFloat(),0f,null)
                     b.recycle()
                 }
@@ -67,9 +91,10 @@ class AdjustmentChecks : Instrumentation() {
                 PhotoAdjustments(highlights=-.8f),PhotoAdjustments(sharpness=.7f),PhotoAdjustments(contrast=.6f),
                 PhotoAdjustments(vibrance=.8f), PhotoAdjustments(brightness=.6f),PhotoAdjustments(saturation=-.5f),
                 PhotoAdjustments(waist=.8f))
-            for(p in params) check(!PhotoEditor.apply(pattern.copy(Bitmap.Config.ARGB_8888,true),p,null).sameAs(pattern)) { p.toString() }
-            val crop=PhotoEditor.apply(pattern.copy(Bitmap.Config.ARGB_8888,true),PhotoAdjustments(ratio=.5f,x=1f),null)
-            check(crop.width==128 && crop.height==256 && crop.getPixel(10,20)==pattern.getPixel(10,20))
+            val patternReference=reference(pattern)
+            for(p in params) check(!base(pattern.copy(Bitmap.Config.ARGB_8888,true),p,null).sameAs(patternReference)) { p.toString() }
+            val crop=base(pattern.copy(Bitmap.Config.ARGB_8888,true),PhotoAdjustments(ratio=.5f,x=1f),null)
+            check(crop.width==128 && crop.height==256 && crop.getPixel(10,20)==patternReference.getPixel(10,20))
             val meta = FrameMetadata(cropZoom=2f,cropOffsetX=.8f)
             val frame=FrameRenderer.applyFrame(targetContext,pattern,FilmFrameStyle.ALBUMEN_CARD,meta)
             val centered=FrameRenderer.applyFrame(targetContext,pattern,FilmFrameStyle.ALBUMEN_CARD,FrameMetadata())

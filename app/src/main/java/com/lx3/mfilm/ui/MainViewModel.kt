@@ -587,13 +587,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val settings=(recipe?.settings ?: DevelopSettings()).copy(filmIndex=filmIndex,printPaper=printPaper,dateStampEnabled=dateStampEnabled)
         batchPreviewJob?.cancel()
         batchPreviewJob = viewModelScope.launch(Dispatchers.Default) {
-            val sz = NativeFilmEngine.getImageSize(h) ?: return@launch
-            var bmp = Bitmap.createBitmap(sz.first, sz.second, Bitmap.Config.ARGB_8888)
-            val ok = NativeFilmEngine.renderRecipe(appContext,recipe?.cube,h,settings,bmp)
-            if (ok) {
-                val a=settings.adjustments
-                val face=if(a.smooth>0 || a.slim>0) detectFace(h) else null
-                bmp=PhotoEditor.apply(bmp,a,face)
+            val a=settings.adjustments
+            val face=if(a.smooth>0 || a.slim>0) detectFace(h) else null
+            val bmp=PhotoEditor.renderSource(h,a,face,false) { src,out ->
+                NativeFilmEngine.renderRecipe(appContext,recipe?.cube,src,settings,out)
+            }
+            if (bmp!=null) {
                 if (dateStampEnabled && batchSampleDateText.isNotEmpty()) {
                     ExifExporter.drawDateStamp(bmp, batchSampleDateText)
                 }
@@ -601,8 +600,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val framed=FrameRenderer.applyFrame(appContext,bmp,settings.frameStyle,FrameMetadata(cameraModel=batchSampleCamera,exifSummary=batchSampleExif,filmCode=previewStock?.codeLabel ?: recipe?.filmName.orEmpty(),filmName=previewStock?.displayName ?: recipe?.filmName.orEmpty(),dateText=batchSampleDateText,cropOffsetX=a.frameX,cropOffsetY=a.frameY,cropZoom=a.frameZoom))
                 if(framed!==bmp) bmp.recycle()
                 withContext(Dispatchers.Main.immediate) { ensureActive(); _batchPreviewBitmap.value=framed }
-            } else {
-                bmp.recycle()
             }
         }
     }
@@ -998,17 +995,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         renderJob?.cancel()
         renderJob = viewModelScope.launch(previewDispatcher) {
-            val sz = NativeFilmEngine.getImageSize(handle) ?: return@launch
-            var outBmp = Bitmap.createBitmap(sz.first, sz.second, Bitmap.Config.ARGB_8888)
-            val ok = NativeFilmEngine.render(
-                handle = handle,
-                settings = state.settings,
-                bypassOriginal = state.isComparingOriginal,
-                outBitmap = outBmp
-            )
-            if (ok) {
+            val outBmp=PhotoEditor.renderSource(handle,state.settings.adjustments,state.face,state.isComparingOriginal) { src,out ->
+                NativeFilmEngine.render(src,state.settings,state.isComparingOriginal,out)
+            }
+            if (outBmp!=null) {
                 if (!coroutineContext[Job]!!.isActive) { outBmp.recycle(); return@launch }
-                if (!state.isComparingOriginal) outBmp = PhotoEditor.apply(outBmp,state.settings.adjustments,state.face)
                 if (state.settings.dateStampEnabled && !state.isComparingOriginal && state.captureDateText.isNotEmpty()) {
                     ExifExporter.drawDateStamp(outBmp, state.captureDateText)
                 }
@@ -1039,8 +1030,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         published = true
                     }
                 } finally { if (!published) finalBmp.recycle() }
-            } else {
-                outBmp.recycle()
             }
         }
     }
@@ -1148,14 +1137,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (fullHandle == 0L) {
                 return Result.failure(IllegalStateException("全分辨率解码失败"))
             }
-            val sz = NativeFilmEngine.getImageSize(fullHandle)
-                ?: return Result.failure(IllegalStateException("无法获取图像尺寸"))
-            outBmp = Bitmap.createBitmap(sz.first, sz.second, Bitmap.Config.ARGB_8888)
-            val ok = NativeFilmEngine.renderRecipe(appContext,cube,fullHandle,settings,outBmp)
-            if (!ok) return Result.failure(IllegalStateException("显影渲染失败"))
             val a=settings.adjustments
             val detected=if(detectPortrait && (a.smooth>0 || a.slim>0)) detectFace(fullHandle) else face
-            outBmp = PhotoEditor.apply(outBmp,a,detected)
+            outBmp=PhotoEditor.renderSource(fullHandle,a,detected,false) { src,out ->
+                NativeFilmEngine.renderRecipe(appContext,cube,src,settings,out)
+            } ?: return Result.failure(IllegalStateException("显影渲染失败"))
             ExifExporter.saveJpegWithPreferences(
                 context = appContext,
                 bitmap = outBmp,
