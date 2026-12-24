@@ -321,9 +321,9 @@ code {
   margin: 0;
   font-family: var(--font-serif);
   font-size: clamp(2.05rem, 3.5vw, 3.05rem);
-  font-weight: 500;
+  font-weight: 700;
   line-height: 1.22;
-  letter-spacing: -0.025em;
+  letter-spacing: -0.02em;
   text-wrap: balance;
   color: var(--ink);
 }
@@ -446,13 +446,13 @@ code {
 }
 .cover-title .t-light {
   font-size: clamp(2.35rem, 4.1vw, 4.05rem);
-  font-weight: 300;
-  color: #362e29;
+  font-weight: 600;
+  color: #302823;
 }
 .cover-title .t-bold {
   margin-top: 8px;
   font-size: clamp(3.15rem, 5.7vw, 5.45rem);
-  font-weight: 700;
+  font-weight: 900;
   color: var(--ink);
 }
 .cover-title .t-accent {
@@ -468,7 +468,7 @@ code {
   height: 14px;
   pointer-events: none;
 }
-.cover-title .t-punct { font-weight: 300; color: var(--ink-muted); }
+.cover-title .t-punct { font-weight: 600; color: var(--ink-muted); }
 
 .cover-title .t-en {
   display: block;
@@ -763,7 +763,7 @@ code {
   margin: 0;
   font-family: var(--font-serif);
   font-size: clamp(1.5rem, 2.5vw, 2.25rem);
-  font-weight: 400;
+  font-weight: 700;
   letter-spacing: -0.015em;
   text-wrap: balance;
   color: var(--cream-text);

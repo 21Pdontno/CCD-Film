@@ -28,7 +28,8 @@
   <a href="#gallery">Gallery</a> ·
   <a href="#pipeline">5-Step Darkroom</a> ·
   <a href="#features">Features</a> ·
-  <a href="#desktop-mcp">Desktop &amp; MCP</a>
+  <a href="#desktop-mcp">Desktop &amp; MCP</a> ·
+  <a href="#build">Build</a>
 </p>
 
 <p align="center">
@@ -40,15 +41,32 @@
 
 ---
 
-## Why CCD-Film?
+## A Pocket & Desktop Offline Darkroom for Classic Cameras
 
 > **You don't need an overpriced hype camera just to chase a film look. Any 2000s classic CCD or digital camera can come alive with authentic silver halide character.**
 
-Classic CCD sensors preserve **raw, un-smeared organic noise** that pairs naturally with analog film grain — yet old cameras ship without film simulations, and proprietary RAW formats (`.RW2 / .ARW / .CR2 / .NEF / .RAF / .ORF / .DNG`) are painful to edit on mobile. **CCD-Film** puts a complete, 100% offline darkroom in your pocket and on your desktop:
+**CCD-Film** is an open-source film darkroom for classic CCD and digital camera shooters on **Android** and **Windows x64**. Plug in an SD card after a trip to **preview proprietary RAWs instantly → triage with 1–4 stars → recover linear tones & remove chroma blotches → develop across 32 film emulsions, 10 print papers & 11 classic CCDs → refine portraits naturally → mount in 13 Polaroid & 35mm borders → batch export lossless PNG or EXIF-preserving JPEG**.
 
-- **One-stop card-to-print workflow**: Plug in a card reader → instant RAW preview → 1–4 star triage → linear tone & CIELAB chroma denoise → **32 film stocks + 10 print papers + 11 classic CCD profiles** → natural portrait retouching → **13 authentic Polaroid & 35mm frames** → batch export lossless PNG or EXIF JPEG.
-- **100% Offline & Read-Only Originals**: Zero cloud uploads, works completely offline, and never writes to your camera's SD card or `DCIM` directory.
-- **Try it live**: Click **[Visit Official Website](https://21Pdontno.github.io/CCD-Film/)** above to interactively test film stocks, Polaroid/35mm borders, and drag-to-compose right in your browser.
+<table>
+  <tr>
+    <td width="25%" valign="top">
+      <strong>🎞️ Organic Sensor Character</strong><br />
+      <sub>Classic CCDs keep un-smeared luminance noise; CIELAB chroma NR removes only color blotches while retaining 98.2% grain.</sub>
+    </td>
+    <td width="25%" valign="top">
+      <strong>🔌 Direct Reader-to-Print</strong><br />
+      <sub>Decode <code>.RW2/.ARW/.CR2/.NEF/.RAF/.ORF/.DNG</code> straight from a USB-C card reader without desktop roundtrips.</sub>
+    </td>
+    <td width="25%" valign="top">
+      <strong>🔒 100% Offline &amp; Read-Only</strong><br />
+      <sub>Zero cloud uploads, runs completely offline, and protects camera SD cards &amp; <code>DCIM</code> directories read-only.</sub>
+    </td>
+    <td width="25%" valign="top">
+      <strong>🤖 Cross-Device &amp; AI MCP</strong><br />
+      <sub>Share <code>CCDFILM1:</code> recipe codes between phone &amp; PC, or let AI agents inspect and batch-develop via built-in MCP.</sub>
+    </td>
+  </tr>
+</table>
 
 ---
 
@@ -56,73 +74,89 @@ Classic CCD sensors preserve **raw, un-smeared organic noise** that pairs natura
 
 ## Real-Engine Gallery (Rendered Locally by CCD-Film C++17 Core)
 
+> Every photograph below is rendered directly by the local **CCD-Film C++17 engine**. Click the showcase banners to launch the **[Interactive Official Website](https://21Pdontno.github.io/CCD-Film/)** and test stocks or drag photos inside Polaroid/35mm frames live in your browser.
+
+### 1. Camera RAW → Film Before & After
+
 <table>
   <tr>
-    <td align="center" width="33%">
-      <img src="docs/assets/v2/umbrella_portra400.jpg" width="100%" alt="Orange Umbrella — Kodak Portra 400" /><br />
-      <sub><strong>Orange Umbrella</strong> · Kodak Portra 400</sub>
+    <td align="center" width="50%">
+      <img src="docs/assets/v2/overpass_orig.jpg" width="100%" alt="Sunset Underpass Original" /><br />
+      <sub><strong>CAMERA RAW Original</strong> · Sunset Underpass</sub>
     </td>
-    <td align="center" width="33%">
-      <img src="docs/assets/v2/coffee_gold200.jpg" width="100%" alt="Window Light Coffee — Kodak Gold 200" /><br />
-      <sub><strong>Window Light Coffee</strong> · Kodak Gold 200</sub>
-    </td>
-    <td align="center" width="33%">
-      <img src="docs/assets/v2/overpass_gold200.jpg" width="100%" alt="Sunset Underpass — Kodak Gold 200" /><br />
-      <sub><strong>Sunset Underpass</strong> · Kodak Gold 200</sub>
+    <td align="center" width="50%">
+      <img src="docs/assets/v2/overpass_gold200.jpg" width="100%" alt="Sunset Underpass Kodak Gold 200" /><br />
+      <sub><strong>Kodak Gold 200 Developed</strong> · Warm golden roll-off</sub>
     </td>
   </tr>
   <tr>
-    <td align="center" width="33%">
-      <img src="docs/assets/v2/ocean_duo_portra400.jpg" width="100%" alt="Dusk by the Sea — Kodak Portra 400" /><br />
-      <sub><strong>Dusk by the Sea</strong> · Kodak Portra 400</sub>
+    <td align="center" width="50%">
+      <img src="docs/assets/v2/umbrella_orig.jpg" width="100%" alt="Orange Umbrella Original" /><br />
+      <sub><strong>CAMERA RAW Original</strong> · Seaside Orange Umbrella</sub>
     </td>
-    <td align="center" width="33%">
-      <img src="docs/assets/v2/village_pro400h.jpg" width="100%" alt="Coastal Stone Village — Fujifilm Pro 400H" /><br />
-      <sub><strong>Coastal Stone Village</strong> · Fujifilm Pro 400H</sub>
-    </td>
-    <td align="center" width="33%">
-      <img src="docs/assets/v2/sand_portra400.jpg" width="100%" alt="Striped Beach Umbrella — Kodak Portra 400" /><br />
-      <sub><strong>Striped Beach Umbrella</strong> · Kodak Portra 400</sub>
+    <td align="center" width="50%">
+      <img src="docs/assets/v2/umbrella_portra400.jpg" width="100%" alt="Orange Umbrella Kodak Portra 400" /><br />
+      <sub><strong>Kodak Portra 400 Developed</strong> · Natural skin &amp; sunlit air</sub>
     </td>
   </tr>
 </table>
 
----
+### 2. Handmade Burgundy Scrapbook Wall
 
-<a name="pipeline"></a>
+<p align="center">
+  <a href="https://21Pdontno.github.io/CCD-Film/#gallery">
+    <img src="docs/images/readme_burgundy_wall.jpg" width="100%" alt="CCD-Film Burgundy Scrapbook Photo Wall" />
+  </a>
+</p>
 
-## 5-Step Linear Darkroom Pipeline
+<p align="center"><sub>Orange Umbrella (Portra 400) · Window Coffee (Gold 200) · Dusk by the Sea (Portra 400) · Sunset Underpass (Gold 200) · Coastal Village (Pro 400H) · Summer Beach (Portra 400)</sub></p>
+
+### 3. Live Online Darkroom Playground (In-Frame Pan & Zoom)
+
+<p align="center">
+  <a href="https://21Pdontno.github.io/CCD-Film/#studio">
+    <img src="docs/images/readme_studio_demo.jpg" width="100%" alt="CCD-Film Interactive Online Darkroom Playground" />
+  </a>
+</p>
+
+<p align="center"><sub>👆 Click to open the <a href="https://21Pdontno.github.io/CCD-Film/#studio">Interactive Online Darkroom</a> — test your own local photos, swap film stocks, mount real Polaroid 600 / Instax / 35mm borders, and drag-to-compose right inside the frame.</sub></p>
+
+### 4. 5-Step Linear Darkroom Pipeline
 
 All exposure recovery, chroma denoising, and portrait edits run in **linear space before the film curve**, preventing clipped highlights and muddy shadows.
 
 <table>
   <tr>
-    <td align="center" width="25%">
-      <img src="docs/assets/v2/pipeline/step1_raw.jpg" width="100%" alt="Step 1 Linear RAW" /><br />
-      <sub><strong>01 · 16-bit Linear Decode</strong><br />LibRaw 0.22.3 full latitude</sub>
+    <td align="center" width="20%">
+      <img src="docs/assets/v2/pipeline/step1_raw.jpg" width="100%" alt="01 Linear RAW" /><br />
+      <sub><strong>01 · 16-bit Decode</strong><br />Full RAW latitude</sub>
     </td>
-    <td align="center" width="25%">
-      <img src="docs/assets/v2/pipeline/step2_tone.jpg" width="100%" alt="Step 2 Linear Tone & WB" /><br />
-      <sub><strong>02 · Tone &amp; White Balance</strong><br />EV / Highlights / Shadows / WB</sub>
+    <td align="center" width="20%">
+      <img src="docs/assets/v2/pipeline/step2_tone.jpg" width="100%" alt="02 Tone & WB" /><br />
+      <sub><strong>02 · Tone &amp; WB</strong><br />EV / Hi / Sh / Temp</sub>
     </td>
-    <td align="center" width="25%">
-      <img src="docs/assets/v2/pipeline/step4_film.jpg" width="100%" alt="Step 4 Film & Print Paper" /><br />
-      <sub><strong>03–04 · Chroma NR &amp; Film</strong><br />98.2% grain kept · Gold 200</sub>
+    <td align="center" width="20%">
+      <img src="docs/assets/v2/pipeline/step3_denoise.jpg" width="100%" alt="03 CIELAB Chroma NR" /><br />
+      <sub><strong>03 · Chroma NR</strong><br />98.2% grain kept</sub>
     </td>
-    <td align="center" width="25%">
-      <img src="docs/assets/v2/pipeline/step5_optics.jpg" width="100%" alt="Step 5 Optical Darkroom" /><br />
-      <sub><strong>05 · Optical Darkroom</strong><br />Halation · Bloom · Silver Grain</sub>
+    <td align="center" width="20%">
+      <img src="docs/assets/v2/pipeline/step4_film.jpg" width="100%" alt="04 Film & Paper" /><br />
+      <sub><strong>04 · Film &amp; Paper</strong><br />Gold 200 + 2383</sub>
+    </td>
+    <td align="center" width="20%">
+      <img src="docs/assets/v2/pipeline/step5_optics.jpg" width="100%" alt="05 Optical Darkroom" /><br />
+      <sub><strong>05 · Darkroom Optics</strong><br />Halation · Bloom · Grain</sub>
     </td>
   </tr>
 </table>
 
-### Same Negative, Different Darkroom Print Papers (10 Built-in Papers)
+### 5. Same Negative, 10 Darkroom Print Papers
 
 <table>
   <tr>
     <td align="center" width="25%">
       <img src="docs/assets/v2/shore_paper_std.jpg" width="100%" alt="Standard Scan" /><br />
-      <sub><strong>Standard Scan</strong></sub>
+      <sub><strong>Standard Scan</strong><br />Faithful negative latitude</sub>
     </td>
     <td align="center" width="25%">
       <img src="docs/assets/v2/shore_paper_matte.jpg" width="100%" alt="Fuji Deep Matte" /><br />
@@ -139,12 +173,18 @@ All exposure recovery, chroma denoising, and portrait edits run in **linear spac
   </tr>
 </table>
 
+### 6. 32 Film Stocks · 11 Classic CCDs · 13 Authentic Borders
+
+Organized across **Negative (17) / Cinema (5) / Slide (5) / B&W (5)** with scene-tag filters, custom **`.cube` 3D-LUT import (2–65 grid)**, and 11 classic CCD profiles (**Panasonic LX3, Canon IXUS 70 / G9, Sony T70, Fuji F30, Ricoh GRD, Kodak V570, Nikon S500, Olympus μ700, Casio Z750, Leica M9**).
+
 <details>
-<summary>View 32 built-in 3D film canisters &amp; 13 Polaroid / film borders</summary>
+<summary><strong>Expand: 32 Built-in 3D Film Canisters &amp; 13 Polaroid / Film Borders</strong></summary>
 
 <br />
 
 ![Built-in film canisters](docs/images/canisters_gallery.png)
+
+<br />
 
 ![Representative borders from the 13-frame library](docs/images/frames_showcase.png)
 
@@ -154,14 +194,28 @@ All exposure recovery, chroma denoising, and portrait edits run in **linear spac
 
 <a name="features"></a>
 
-## Feature Highlights
+## Feature Deep Dive
 
-- **32 Film Emulsions + 10 Darkroom Print Papers + 11 Classic CCDs + Custom `.cube` LUTs**: Negative (17), Cinema (5), Slide (5), and B&W (5), plus 11 iconic CCD curves (Panasonic LX3, Canon IXUS 70 / G9, Sony T70, Ricoh GRD, Fuji F30, Leica M9, and more).
-- **Direct Camera & Card Reader RAW (LibRaw 0.22.3)**: Tested with Sony ARW, Canon CR2/CR3, Nikon NEF, Panasonic RW2 (including instant 3-stage `0x002E` preview), Leica DNG, Fuji RAF, Olympus ORF, and Pentax PEF; Android includes 64 KB fast header thumbnails and exFAT reader support.
-- **Natural Portrait Retouching & Grain-Preserving Chroma NR**: Local YuNet + MediaPipe detection for up to 16 faces, axis-aligned cheek/jaw refinement, OpenCV eye-safe bilateral smoothing, C² soft manual push liquify brush, and CIELAB multi-scale chroma denoise preserving 98.2% natural luminance grain.
-- **13 Authentic Borders with In-Frame Pan & Zoom**: Polaroid 600, Instax Wide, Polaroid Black, 35mm sprocket strip, 35mm E-6 slide mount, 120 6×6, Gallery EXIF, Darkroom Filed, Albumen Card, and custom transparent PNG frames.
-- **Star-Rating Triage & Cross-Device Recipe Codes**: Per-photo persistent settings, volume-key stepping on Android, full Lightroom shortcuts on Windows, and single-line **`CCDFILM1:...`** recipe tokens for instant mobile ↔ desktop sharing.
-- **Temporal-Grain Video Darkroom & Lossless Export**: Desktop `FFmpeg` + streaming C++ core (supports `.MP4 / .MOV / .AVI / .MTS` with per-frame temporal grain) and Android Jetpack Media3 GPU pipeline; export 24-bit lossless PNG or EXIF-preserving JPEG.
+- **Wide Camera & RAW Compatibility (LibRaw 0.22.3)**: Sony ARW, Canon CR2/CR3, Nikon NEF, Panasonic RW2 (with 3-stage instant `0x002E` preview), Leica DNG, Fuji RAF, Olympus ORF, Pentax PEF, plus JPG/PNG/WebP/TIFF/BMP (and `pillow-heif` HEIC/AVIF fallback on Desktop). Android includes patched `libaums` SCSI retry handling, 64 KB fast header thumbnails, foreground USB priority queue, and system-mounted exFAT reader support.
+- **Star-Rating Triage & Smart Batch Export**: 1–4 star ratings, Excluded/Trash filter, per-photo persistent settings, multi-select batch actions, batch export preserving **each photo's own edits** or applying a unified recipe, optional star-based subfolders, and RAW+JPG paired deletion confirmation.
+- **5-Group Linear Adjustments & Natural Portrait Engine**: Tone (8), Color (4), Texture & CIELAB Chroma NR (4), Optical Darkroom (6: Halation, Bloom, Push, Silver Grain, Vignette, Quartz Date Stamp), and Crop/Portrait (YuNet + MediaPipe detection for up to 16 faces, axis-aligned cheek/jaw refinement, eye-safe OpenCV bilateral smoothing, C² soft manual push liquify brush, visual waist anchor, 30-step Undo/Redo).
+- **Cross-Device Recipes & Ergonomics**: Save, rename, copy/paste edits, and share single-line **`CCDFILM1:...`** recipe tokens between Android and Windows. Android features dynamic dock height measurement, quick film switcher, volume-key stepping, and auto-advance; Windows features full Lightroom shortcuts (`Space`, `\`, `1–4`, `Shift+1–4`, `X`, `Q`, `[ ]`, `Ctrl+C/V`, `Ctrl+Z/Y`, `Ctrl+S`, `Ctrl+E`, `Tab/F`).
+- **Temporal-Grain Video Darkroom & Lossless Export**: Desktop `FFmpeg` + streaming C++ core (`.MP4 / .MOV / .AVI / .MTS` with per-frame temporal silver grain & 24fps mode) and Android Jetpack Media3 GPU pipeline; export 24-bit lossless PNG or EXIF-preserving JPEG via Apache Commons Imaging.
+
+---
+
+<a name="pipeline"></a>
+
+## Processing Pipeline
+
+```mermaid
+flowchart LR
+    A["RAW / Raster Decode<br/>LibRaw 0.22.3 / TwelveMonkeys"] --> B["Crop & Portrait<br/>YuNet + MediaPipe + Soft Liquify"]
+    B --> C["Linear Tone & Chroma NR<br/>EV / Highlights / Shadows / WB + CIELAB NR"]
+    C --> D["Film & Paper Stage<br/>32 Stocks / 11 CCDs / 10 Papers / .cube"]
+    D --> E["Optical Darkroom<br/>Halation / Bloom / Temporal Grain"]
+    E --> F["Frame & Export<br/>Date Stamp + 13 Borders + JPEG(EXIF) / Lossless PNG"]
+```
 
 ---
 
@@ -169,7 +223,7 @@ All exposure recovery, chroma denoising, and portrait edits run in **linear spac
 
 ## Desktop Studio & Built-in AI MCP Server
 
-The Windows x64 portable package bundles **`CCD-Film Studio`** (three-column darkroom, drag-and-drop, Lightroom shortcuts, star-sorted batch export) plus **`ccd-film-mcp.cmd`**, a stdio MCP server powered by **MCP Kotlin SDK 0.4.0** offering **16 tools, 7 resources, and 3 prompts** so AI assistants can inspect shoots, recommend stocks, and batch-render locally.
+The Windows x64 portable package bundles **`CCD-Film Studio`** plus **`ccd-film-mcp.cmd`**, a headless stdio MCP server built on **MCP Kotlin SDK 0.4.0** sharing live settings and recipes with the GUI — offering **16 tools, 7 resources, and 3 prompts** (`list_photos`, `inspect_photo`, `render_preview`, `save_recipe`, `batch_export`, `batch_job_start`, `export_video`).
 
 ```json
 {
@@ -197,5 +251,5 @@ gradle :app:assembleDebug
 
 Desktop build: see [desktop/README.md](desktop/README.md) (`gradle -p desktop bundle`).
 
-- Licensed under **GPL-3.0-or-later**. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for bundled color tables and third-party libraries.
+- Licensed under **GPL-3.0-or-later**. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 - Built on **LibRaw 0.22.3, OpenCV, YuNet, MediaPipe, smol-cube, Jetpack Media3, Apache Commons Imaging, TwelveMonkeys, and MCP Kotlin SDK**.
