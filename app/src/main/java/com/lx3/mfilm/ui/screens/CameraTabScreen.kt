@@ -1,8 +1,11 @@
 package com.lx3.mfilm.ui.screens
 
+import com.lx3.mfilm.platform.*
 import kotlinx.coroutines.launch
 import com.lx3.mfilm.settings.FilmRecipe
-import android.graphics.Bitmap
+import com.lx3.mfilm.settings.PhotoCatalogEntry
+import com.lx3.mfilm.settings.TriageFilter
+import com.lx3.mfilm.settings.photoCatalogKey
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -20,6 +23,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -72,9 +76,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -100,6 +105,13 @@ fun CameraTabScreen(
     thumbnails: Map<String, Bitmap>,
     batchSelectedIds: Set<String>,
     batchProgress: String?,
+    catalogEntries: Map<String, PhotoCatalogEntry> = emptyMap(),
+    triageFilter: TriageFilter = TriageFilter.ALL,
+    recipes: List<FilmRecipe> = emptyList(),
+    onSetTriageFilter: (TriageFilter) -> Unit = {},
+    onRatePhotos: (List<CameraPhotoItem>, Int) -> Unit = { _, _ -> },
+    onExcludePhotos: (List<CameraPhotoItem>, Boolean) -> Unit = { _, _ -> },
+    onApplyRecipeToPhotos: (List<CameraPhotoItem>, FilmRecipe) -> Unit = { _, _ -> },
     onRequestThumb: (CameraPhotoItem) -> Unit,
     onOpenPhoto: (CameraPhotoItem) -> Unit,
     onToggleBatchSelect: (String) -> Unit,
@@ -107,11 +119,23 @@ fun CameraTabScreen(
     onClearBatchSelection: () -> Unit,
     onDeletePhotos: (List<CameraPhotoItem>) -> Unit,
     onOpenBatchExport: () -> Unit,
+    onCancelBatchExport: () -> Unit,
     onPickCameraFolder: () -> Unit,
     onPickLocalPhoto: () -> Unit,
-    onRefreshUsb: () -> Unit
+    onRefreshUsb: () -> Unit,
+    onOpenAiCommand: () -> Unit = {},
+    onExportContactSheet: (List<CameraPhotoItem>) -> Unit = {},
+    onRunBurstPicker: (List<CameraPhotoItem>) -> Unit = {}
 ) {
     var deleting by remember { mutableStateOf<List<CameraPhotoItem>>(emptyList()) }
+    var showBatchRecipeMenu by remember { mutableStateOf(false) }
+    var showBatchRateMenu by remember { mutableStateOf(false) }
+    val filteredPhotos = remember(photos, catalogEntries, triageFilter) {
+        photos.filter { triageFilter.matches(catalogEntries[photoCatalogKey(it)]) }
+    }
+    val selectedPhotos = remember(photos, batchSelectedIds) {
+        photos.filter { it.id in batchSelectedIds }
+    }
     if(deleting.isNotEmpty()){
         val count=deleting.sumOf { listOfNotNull(it.rawPath,it.jpgPath).size }
         androidx.compose.material3.AlertDialog(onDismissRequest={deleting=emptyList()},
@@ -171,7 +195,7 @@ fun CameraTabScreen(
                             tint = DarkroomColors.AmberAccent,
                             modifier = Modifier.size(15.dp)
                         )
-                        Text(
+                        if (canShowLabel()) Text(
                             text = "相册",
                             color = DarkroomColors.TextPrimary,
                             fontSize = 12.sp,
@@ -182,9 +206,24 @@ fun CameraTabScreen(
 
                 Spacer(Modifier.width(6.dp))
 
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = DarkroomColors.BgSurface,
+                    border = BorderStroke(0.8.dp, DarkroomColors.AmberAccent.copy(alpha = 0.45f)),
+                    modifier = Modifier.clickable(onClick = onOpenAiCommand)
+                ) {
+                    Text(
+                        "AI 指令",
+                        color = DarkroomColors.AmberAccent,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                    )
+                }
+                Spacer(Modifier.width(4.dp))
                 IconButton(
                     onClick = onPickCameraFolder,
-                    modifier = Modifier.size(38.dp)
+                    modifier = Modifier.size(44.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.FolderOpen,
@@ -196,7 +235,7 @@ fun CameraTabScreen(
 
                 IconButton(
                     onClick = onRefreshUsb,
-                    modifier = Modifier.size(38.dp)
+                    modifier = Modifier.size(44.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Refresh,
@@ -220,7 +259,68 @@ fun CameraTabScreen(
                 )
             }
 
-            if(isSelecting && batchProgress==null) androidx.compose.material3.TextButton(onClick={deleting=photos.filter { it.id in batchSelectedIds }}) { Text("删除所选原片",color=Color(0xFFFF9284)) }
+            if (photos.isNotEmpty()) {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    items(TriageFilter.entries) { filter ->
+                        val count = photos.count { filter.matches(catalogEntries[photoCatalogKey(it)]) }
+                        val active = filter == triageFilter
+                        if (filter == TriageFilter.ALL || filter == TriageFilter.UNRATED || count > 0 || active) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (active) DarkroomColors.AmberDim else DarkroomColors.BgSurface,
+                                border = BorderStroke(
+                                    0.8.dp,
+                                    if (active) DarkroomColors.AmberAccent else DarkroomColors.BorderHairline
+                                ),
+                                modifier = Modifier.clickable { onSetTriageFilter(filter) }
+                            ) {
+                                Text(
+                                    text = "${filter.label} $count",
+                                    color = if (active) DarkroomColors.AmberAccent else DarkroomColors.TextSecondary,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+                    item {
+                        val sheetTarget = if (isSelecting) selectedPhotos else filteredPhotos
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = DarkroomColors.BgRaised,
+                            border = BorderStroke(0.8.dp, DarkroomColors.AmberAccent.copy(alpha = 0.45f)),
+                            modifier = Modifier.clickable { onExportContactSheet(sheetTarget) }
+                        ) {
+                            Text(
+                                text = "印相表",
+                                color = DarkroomColors.AmberAccent,
+                                fontSize = 11.sp,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                    item {
+                        val burstTarget = if (isSelecting) selectedPhotos else filteredPhotos
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = DarkroomColors.BgRaised,
+                            border = BorderStroke(0.8.dp, DarkroomColors.BorderHairline),
+                            modifier = Modifier.clickable { onRunBurstPicker(burstTarget) }
+                        ) {
+                            Text(
+                                text = "连拍选片",
+                                color = DarkroomColors.TextPrimary,
+                                fontSize = 11.sp,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+            }
             // Batch progress strip
             if (batchProgress != null) {
                 Surface(
@@ -242,7 +342,17 @@ fun CameraTabScreen(
                             color = DarkroomColors.TextPrimary,
                             fontSize = 12.sp,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = "取消",
+                            color = DarkroomColors.AmberAccent,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .clickable(onClick = onCancelBatchExport)
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
                         )
                     }
                 }
@@ -256,25 +366,37 @@ fun CameraTabScreen(
                     onPickLocalPhoto = onPickLocalPhoto,
                     onRefreshUsb = onRefreshUsb
                 )
+            } else if (filteredPhotos.isEmpty()) {
+                Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("「${triageFilter.label}」分组暂无照片", color = DarkroomColors.TextSecondary, fontSize = 13.sp)
+                        OutlinedButton(onClick = { onSetTriageFilter(TriageFilter.ALL) }) {
+                            Text("返回全部照片", color = DarkroomColors.AmberAccent, fontSize = 12.sp)
+                        }
+                    }
+                }
             } else {
                 LazyVerticalGrid(
-                    columns = GridCells.Fixed(3),
+                    columns = GridCells.Adaptive(minSize = 112.dp),
                     contentPadding = PaddingValues(
                         start = 10.dp,
                         end = 10.dp,
                         top = 8.dp,
-                        bottom = 92.dp
+                        bottom = if (isSelecting) 138.dp else 92.dp
                     ),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    items(photos, key = { it.id }) { item ->
+                    items(filteredPhotos, key = { it.id }) { item ->
                         LaunchedEffect(item.id) {
                             onRequestThumb(item)
                         }
                         val bmp = thumbnails[item.id]
                         val selected = item.id in batchSelectedIds
+                        val entry = catalogEntries[photoCatalogKey(item)]
+                        val rating = entry?.rating ?: 0
+                        val excluded = entry?.excluded ?: false
 
                         Box(
                             modifier = Modifier
@@ -286,6 +408,7 @@ fun CameraTabScreen(
                                     color = if (selected) DarkroomColors.AmberAccent else DarkroomColors.BorderSubtle,
                                     shape = RoundedCornerShape(6.dp)
                                 )
+                                .semantics { contentDescription = item.baseName }
                                 .combinedClickable(
                                     onClick = {
                                         if (isSelecting) onToggleBatchSelect(item.id)
@@ -296,8 +419,8 @@ fun CameraTabScreen(
                         ) {
                             if (bmp != null) {
                                 Image(
-                                    bitmap = bmp.asImageBitmap(),
-                                    contentDescription = item.baseName,
+                                    bitmap = bmp.displayImage(),
+                                    contentDescription = null,
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize()
                                 )
@@ -326,13 +449,51 @@ fun CameraTabScreen(
                                         .padding(horizontal = 5.dp, vertical = 1.dp)
                                 ) {
                                     Text(
-                                        text = item.rawExt.take(3),
+                                        text = item.badgeText,
                                         color = DarkroomColors.AmberAccent,
                                         fontSize = 9.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         fontFamily = FontFamily.Monospace
                                     )
                                 }
+                            }
+
+                            if (rating > 0) {
+                                Text(
+                                    text = "★$rating",
+                                    color = DarkroomColors.AmberAccent,
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier
+                                        .align(Alignment.TopStart)
+                                        .padding(4.dp)
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(Color.Black.copy(alpha = 0.7f))
+                                        .padding(horizontal = 4.dp, vertical = 1.dp)
+                                )
+                            } else if (excluded) {
+                                Text(
+                                    text = "待删",
+                                    color = Color(0xFFFF9284),
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier
+                                        .align(Alignment.TopStart)
+                                        .padding(4.dp)
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(Color(0xB32B1010))
+                                        .padding(horizontal = 4.dp, vertical = 1.dp)
+                                )
+                            }
+                            if (entry?.settings != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .padding(5.dp)
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(DarkroomColors.AmberAccent)
+                                )
                             }
 
                             if (selected) {
@@ -357,33 +518,121 @@ fun CameraTabScreen(
             }
         }
 
-        // Floating One-Click Export Pill with spring bounce
-        if (photos.isNotEmpty() && batchProgress == null) {
-            Surface(
+        // Floating Selection Quick-Action Bar + One-Click Export Pill
+        if (filteredPhotos.isNotEmpty() && batchProgress == null) {
+            Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = 14.dp)
-                    .springBounceClick(onClick = onOpenBatchExport),
-                shape = RoundedCornerShape(28.dp),
-                color = DarkroomColors.AmberAccent,
-                shadowElevation = 10.dp
+                    .padding(bottom = 14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                if (isSelecting) {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = Color(0xF0181715),
+                        border = BorderStroke(0.8.dp, DarkroomColors.BorderHairline),
+                        shadowElevation = 6.dp
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box {
+                                Text(
+                                    "打星",
+                                    color = DarkroomColors.AmberAccent,
+                                    fontSize = 12.sp,
+                                    modifier = Modifier
+                                        .clickable { showBatchRateMenu = true }
+                                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                                )
+                                androidx.compose.material3.DropdownMenu(
+                                    expanded = showBatchRateMenu,
+                                    onDismissRequest = { showBatchRateMenu = false }
+                                ) {
+                                    listOf(4, 3, 2, 1, 0).forEach { r ->
+                                        androidx.compose.material3.DropdownMenuItem(
+                                            text = { Text(if (r == 0) "清除星标" else "设为 ★$r") },
+                                            onClick = {
+                                                onRatePhotos(selectedPhotos, r)
+                                                showBatchRateMenu = false
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                            Text(
+                                if (triageFilter == TriageFilter.EXCLUDED) "恢复" else "待删",
+                                color = if (triageFilter == TriageFilter.EXCLUDED) DarkroomColors.GreenOk else DarkroomColors.TextPrimary,
+                                fontSize = 12.sp,
+                                modifier = Modifier
+                                    .clickable { onExcludePhotos(selectedPhotos, triageFilter != TriageFilter.EXCLUDED) }
+                                    .padding(horizontal = 8.dp, vertical = 6.dp)
+                            )
+                            if (recipes.isNotEmpty()) {
+                                Box {
+                                    Text(
+                                        "套配方",
+                                        color = DarkroomColors.TextPrimary,
+                                        fontSize = 12.sp,
+                                        modifier = Modifier
+                                            .clickable { showBatchRecipeMenu = true }
+                                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                                    )
+                                    androidx.compose.material3.DropdownMenu(
+                                        expanded = showBatchRecipeMenu,
+                                        onDismissRequest = { showBatchRecipeMenu = false }
+                                    ) {
+                                        recipes.forEach { r ->
+                                            androidx.compose.material3.DropdownMenuItem(
+                                                text = { Text(r.name) },
+                                                onClick = {
+                                                    onApplyRecipeToPhotos(selectedPhotos, r)
+                                                    showBatchRecipeMenu = false
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            if (canDeleteOriginals) {
+                                Text(
+                                    "删原片",
+                                    color = Color(0xFFFF9284),
+                                    fontSize = 12.sp,
+                                    modifier = Modifier
+                                        .clickable { deleting = selectedPhotos }
+                                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+                Surface(
+                    modifier = Modifier.springBounceClick(onClick = onOpenBatchExport),
+                    shape = RoundedCornerShape(28.dp),
+                    color = DarkroomColors.AmberAccent,
+                    shadowElevation = 10.dp
                 ) {
-                    Text(
-                        text = if (isSelecting) {
-                            "一键导出已选 (${batchSelectedIds.size})"
-                        } else {
-                            "一键导出全部 (${photos.size})"
-                        },
-                        color = Color(0xFF14120F),
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        letterSpacing = 0.3.sp
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = when {
+                                isSelecting -> "一键导出已选 (${batchSelectedIds.size})"
+                                triageFilter != TriageFilter.ALL -> "导出「${triageFilter.label}」(${filteredPhotos.size})"
+                                else -> "一键导出全部 (${filteredPhotos.size})"
+                            },
+                            color = Color(0xFF14120F),
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 0.3.sp
+                        )
+                    }
                 }
             }
         }
@@ -469,9 +718,13 @@ private fun ConnectionStatusStrip(
                 )
             } else {
                 Text(
-                    text = "长按多选",
-                    color = DarkroomColors.TextMuted,
-                    fontSize = 11.sp
+                    text = "多选",
+                    color = DarkroomColors.AmberAccent,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier
+                        .clickable(onClick = onSelectAll)
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
                 )
             }
         }
@@ -488,7 +741,8 @@ private fun EmptyCameraView(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 32.dp),
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp, vertical = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
@@ -521,7 +775,7 @@ private fun EmptyCameraView(
 
         Text(
             text = if (connectionState is CameraConnectionState.Error) {
-                "请点下方打开存储卡目录，或直接从相册选图"
+                connectionState.message
             } else {
                 "插上读卡器或数据线读取照片，也支持本机相册"
             },
@@ -541,8 +795,8 @@ private fun EmptyCameraView(
             ),
             shape = RoundedCornerShape(24.dp),
             modifier = Modifier
-                .fillMaxWidth(0.78f)
-                .height(48.dp)
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
         ) {
             Icon(Icons.Outlined.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
@@ -551,42 +805,35 @@ private fun EmptyCameraView(
 
         Spacer(Modifier.height(12.dp))
 
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier.fillMaxWidth(0.78f)
-        ) {
-            OutlinedButton(
-                onClick = onPickLocalPhoto,
-                border = BorderStroke(1.dp, DarkroomColors.BorderHairline),
-                shape = RoundedCornerShape(22.dp),
-                modifier = Modifier.weight(1f).height(44.dp)
-            ) {
-                Icon(
-                    Icons.Outlined.PhotoLibrary,
-                    contentDescription = null,
-                    tint = DarkroomColors.TextPrimary,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(Modifier.width(6.dp))
-                Text("本机相册", color = DarkroomColors.TextPrimary, fontSize = 13.sp)
-            }
-
-            OutlinedButton(
-                onClick = onRefreshUsb,
-                border = BorderStroke(1.dp, DarkroomColors.BorderHairline),
-                shape = RoundedCornerShape(22.dp),
-                modifier = Modifier.weight(1f).height(44.dp)
-            ) {
-                Icon(
-                    Icons.Outlined.Usb,
-                    contentDescription = null,
-                    tint = DarkroomColors.TextSecondary,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(Modifier.width(6.dp))
-                Text("扫描 USB", color = DarkroomColors.TextSecondary, fontSize = 13.sp)
+        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val scale = androidx.compose.ui.platform.LocalDensity.current.fontScale
+            if (maxWidth < (158 + 116 * scale).dp) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CameraAction("本机相册", Icons.Outlined.PhotoLibrary, onPickLocalPhoto, Modifier.fillMaxWidth())
+                    CameraAction("扫描 USB", Icons.Outlined.Usb, onRefreshUsb, Modifier.fillMaxWidth())
+                }
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    CameraAction("本机相册", Icons.Outlined.PhotoLibrary, onPickLocalPhoto, Modifier.weight(1f))
+                    CameraAction("扫描 USB", Icons.Outlined.Usb, onRefreshUsb, Modifier.weight(1f))
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun CameraAction(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector,
+                         onClick: () -> Unit, modifier: Modifier) {
+    OutlinedButton(
+        onClick = onClick,
+        modifier = modifier.heightIn(min = 48.dp),
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+        border = BorderStroke(1.dp, DarkroomColors.BorderHairline)
+    ) {
+        Icon(icon, null, Modifier.size(18.dp), tint = DarkroomColors.TextPrimary)
+        Spacer(Modifier.width(6.dp))
+        Text(label, color = DarkroomColors.TextPrimary, fontSize = 14.sp)
     }
 }
 
@@ -608,9 +855,12 @@ fun BatchExportBottomSheet(
     onRenderSample: (Int, PrintPaperProfile, Boolean) -> Unit,
     onToggleFavoriteFilm: (String) -> Unit,
     onToggleFavoritePaper: (PrintPaperProfile) -> Unit,
-    onConfirmExport: (Int, PrintPaperProfile, Boolean, String) -> Unit,
+    hasSavedPhotoSettings: Boolean = false,
+    onConfirmExport: (Int, PrintPaperProfile, Boolean, String, Boolean, Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
+    var useOwnSettings by remember(hasSavedPhotoSettings) { mutableStateOf(hasSavedPhotoSettings) }
+    var groupByStar by remember { mutableStateOf(false) }
     var chosenId by remember { mutableStateOf<String?>(null) }
     val chosen=recipes.find { it.id==chosenId }
     var renaming by remember { mutableStateOf(false) }
@@ -634,11 +884,8 @@ fun BatchExportBottomSheet(
     }
 
     val filteredFilms = remember(filmStocks, filmCategory, preferences.favoriteFilmKeys) {
-        when (filmCategory) {
-            FilmCategory.FAVORITES -> filmStocks.filter { it.key in preferences.favoriteFilmKeys }.ifEmpty { filmStocks }
-            FilmCategory.ALL -> filmStocks
-            else -> filmStocks.filter { it.category == filmCategory }
-        }
+        filmStocks.filter { it.matchesCategory(filmCategory, preferences.favoriteFilmKeys) }
+            .ifEmpty { filmStocks }
     }
     val activeStock = filmStocks.firstOrNull { it.index == selectedFilmIdx } ?: filmStocks.first()
     val defaultFolderHint = "${todayPrefix}_${activeStock.shortName.replace(" ", "")}"
@@ -667,7 +914,7 @@ fun BatchExportBottomSheet(
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f)
                 )
-                IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+                IconButton(onClick = onDismiss, modifier = Modifier.size(40.dp)) {
                     Icon(Icons.Filled.Close, contentDescription = "关闭", tint = DarkroomColors.TextSecondary)
                 }
             }
@@ -701,7 +948,7 @@ fun BatchExportBottomSheet(
             ) {
                 if (previewBitmap != null) {
                     Image(
-                        bitmap = previewBitmap.asImageBitmap(),
+                        bitmap = previewBitmap.displayImage(),
                         contentDescription = "样张预览",
                         contentScale = ContentScale.Fit,
                         modifier = Modifier.fillMaxSize()
@@ -837,14 +1084,19 @@ fun BatchExportBottomSheet(
                                 fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Normal
                             )
                             if (paper != PrintPaperProfile.STANDARD) {
-                                Icon(
-                                    imageVector = if (isFav) Icons.Filled.Star else Icons.Outlined.StarBorder,
-                                    contentDescription = "收藏相纸",
-                                    tint = if (isFav) DarkroomColors.AmberAccent else DarkroomColors.TextMuted,
+                                Box(
                                     modifier = Modifier
-                                        .size(14.dp)
-                                        .clickable { onToggleFavoritePaper(paper) }
-                                )
+                                        .size(28.dp)
+                                        .clickable { onToggleFavoritePaper(paper) },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = if (isFav) Icons.Filled.Star else Icons.Outlined.StarBorder,
+                                        contentDescription = "收藏相纸",
+                                        tint = if (isFav) DarkroomColors.AmberAccent else DarkroomColors.TextMuted,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -964,14 +1216,54 @@ fun BatchExportBottomSheet(
                 )
             }
 
-            Spacer(Modifier.height(14.dp))
+            // Per-photo settings & star-folder options
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "保留每张图各自已调参数",
+                    color = DarkroomColors.TextPrimary,
+                    fontSize = 13.sp,
+                    modifier = Modifier.weight(1f)
+                )
+                Switch(
+                    checked = useOwnSettings,
+                    onCheckedChange = { useOwnSettings = it },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color(0xFF14120F),
+                        checkedTrackColor = DarkroomColors.AmberAccent
+                    )
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "按星级分文件夹保存",
+                    color = DarkroomColors.TextPrimary,
+                    fontSize = 13.sp,
+                    modifier = Modifier.weight(1f)
+                )
+                Switch(
+                    checked = groupByStar,
+                    onCheckedChange = { groupByStar = it },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color(0xFF14120F),
+                        checkedTrackColor = DarkroomColors.AmberAccent
+                    )
+                )
+            }
+
+            Spacer(Modifier.height(10.dp))
 
             Button(
                 onClick = {
                     val finalFolder = if (createNewFolder) {
                         customFolderName.ifBlank { defaultFolderHint }
                     } else ""
-                    onConfirmExport(selectedFilmIdx, selectedPaper, dateStampEnabled, finalFolder)
+                    onConfirmExport(selectedFilmIdx, selectedPaper, dateStampEnabled, finalFolder, useOwnSettings, groupByStar)
                 },
                 colors = ButtonDefaults.buttonColors(
                     containerColor = DarkroomColors.AmberAccent,

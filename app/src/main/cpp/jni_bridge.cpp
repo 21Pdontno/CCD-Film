@@ -1,6 +1,11 @@
 #include <jni.h>
+#ifdef _WIN32
+#include "desktop_bitmap.h"
+#else
 #include <android/bitmap.h>
 #include <android/log.h>
+#endif
+#include "portrait.h"
 
 #include <atomic>
 #include <algorithm>
@@ -15,8 +20,14 @@
 
 #include "film_engine.h"
 
+#ifdef _WIN32
+#define LOGE(...) fprintf(stderr,__VA_ARGS__)
+#define LOGI(...) ((void)0)
+#else
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "LX3MFilmNative", __VA_ARGS__)
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO,  "LX3MFilmNative", __VA_ARGS__)
+
+#endif
 
 namespace {
 
@@ -253,6 +264,74 @@ Java_com_lx3_mfilm_nativebridge_NativeFilmEngine_nativeRenderToBitmap(
     return ok ? JNI_TRUE : JNI_FALSE;
 }
 
+JNIEXPORT jboolean JNICALL
+Java_com_lx3_mfilm_nativebridge_NativeFilmEngine_nativeRenderRgbaFrame(
+    JNIEnv* env, jobject /*thiz*/,
+    jobject inDirectBuf,
+    jobject outDirectBuf,
+    jint width,
+    jint height,
+    jint filmIndex,
+    jfloat intensity,
+    jfloat exposureEv,
+    jfloat warmth,
+    jfloat tint,
+    jfloat pushStops,
+    jint bwFilter,
+    jfloat halationScale,
+    jfloat halationThreshold,
+    jfloat bloomScale,
+    jfloat grainScale,
+    jfloat grainSize,
+    jfloat vignetteScale,
+    jint printPaper,
+    jboolean bypassOriginal,
+    jint frameSeed) {
+    if (!inDirectBuf || !outDirectBuf || width <= 0 || height <= 0) return JNI_FALSE;
+    const auto* inPtr = reinterpret_cast<const uint8_t*>(env->GetDirectBufferAddress(inDirectBuf));
+    auto* outPtr = reinterpret_cast<uint8_t*>(env->GetDirectBufferAddress(outDirectBuf));
+    const jlong need = static_cast<jlong>(width) * static_cast<jlong>(height) * 4;
+    if (!inPtr || !outPtr || env->GetDirectBufferCapacity(inDirectBuf) < need || env->GetDirectBufferCapacity(outDirectBuf) < need) {
+        return JNI_FALSE;
+    }
+
+    lx3::LinearImage img;
+    if (!lx3::FilmEngine::fromSrgbRgba(inPtr, width, height, img)) return JNI_FALSE;
+
+    lx3::DevelopParams params;
+    params.filmIndex = filmIndex;
+    params.intensity = intensity;
+    params.exposureEv = exposureEv;
+    params.warmth = warmth;
+    params.tint = tint;
+    params.pushStops = pushStops;
+    params.bwFilter = bwFilter;
+    params.halationScale = halationScale;
+    params.halationThreshold = halationThreshold;
+    params.bloomScale = bloomScale;
+    params.grainScale = grainScale;
+    params.grainSize = grainSize;
+    params.vignetteScale = vignetteScale;
+    params.printPaper = printPaper;
+    params.bypassOriginal = (bypassOriginal == JNI_TRUE);
+    params.frameSeed = static_cast<uint32_t>(frameSeed);
+
+    std::shared_lock<std::shared_mutex> lock(gEngineMutex);
+    return engine().render(img, params, outPtr) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jbyteArray JNICALL
+Java_com_lx3_mfilm_nativebridge_NativeFilmEngine_nativeGetBuiltinLutBytes(
+    JNIEnv* env, jobject /*thiz*/, jint index) {
+    std::shared_lock<std::shared_mutex> lock(gEngineMutex);
+    const auto* lut = engine().getBuiltinLut(index);
+    if (!lut || lut->empty()) return nullptr;
+    jbyteArray out = env->NewByteArray(static_cast<jsize>(lut->size()));
+    if (!out) return nullptr;
+    env->SetByteArrayRegion(out, 0, static_cast<jsize>(lut->size()), reinterpret_cast<const jbyte*>(lut->data()));
+    return out;
+}
+
 JNIEXPORT void JNICALL
 Java_com_lx3_mfilm_nativebridge_NativeFilmEngine_nativeReleaseImage(
     JNIEnv* /*env*/, jobject /*thiz*/, jlong handle) {
@@ -261,71 +340,158 @@ Java_com_lx3_mfilm_nativebridge_NativeFilmEngine_nativeReleaseImage(
 
 } // extern "C"
 
-// Prepare an independent linear RGB source; preserve RAW headroom, metering and grain seed.
-extern "C" JNIEXPORT jlong JNICALL
-Java_com_lx3_mfilm_nativebridge_PhotoEditor_nativePrepare(JNIEnv* env, jobject, jlong handle, jfloatArray values) {
-    const auto src = acquireImage(handle);
-    if (!src || env->GetArrayLength(values) != 24) return 0;
-    float p[24];
-    env->GetFloatArrayRegion(values, 0, 24, p);
+struct LiquifyPush {
+    float x0, y0, x1, y1, radius, strength;
+};
+
+static jlong prepareLinearImpl(
+    const std::shared_ptr<lx3::LinearImage>& src,
+    const float* p, int count,
+    const float* liqData, int liqCount
+) {
+    if (!src || count < 26 || count > 26 + 16 * 37 || (count - 26) % 37 != 0) return 0;
     const int w = src->width, h = src->height;
-    const float ratio = p[18] > 0 ? p[18] : float(w)/h;
-    const int cw = std::clamp(int(std::lround(std::min(float(w),h*ratio)/p[19])),1,w);
-    const int ch = std::clamp(int(std::lround(std::min(float(h),w/ratio)/p[19])),1,h);
-    const int left = std::clamp(int(std::lround((w-cw)*(1-p[20])*.5f)),0,w-cw);
-    const int top = std::clamp(int(std::lround((h-ch)*(1-p[21])*.5f)),0,h-ch);
+    const float safeRatio = (std::isfinite(p[18]) && p[18] > 0.f) ? p[18] : float(w)/h;
+    const float safeZoom = std::clamp(std::isfinite(p[19]) ? p[19] : 1.f, 1.f, 10.f);
+    const float safePanX = std::clamp(std::isfinite(p[20]) ? p[20] : 0.f, -1.f, 1.f);
+    const float safePanY = std::clamp(std::isfinite(p[21]) ? p[21] : 0.f, -1.f, 1.f);
+    const int cw = std::clamp(int(std::lround(std::min(float(w),h*safeRatio)/safeZoom)),1,w);
+    const int ch = std::clamp(int(std::lround(std::min(float(h),w/safeRatio)/safeZoom)),1,h);
+    const int left = std::clamp(int(std::lround((w-cw)*(1-safePanX)*.5f)),0,w-cw);
+    const int top = std::clamp(int(std::lround((h-ch)*(1-safePanY)*.5f)),0,h-ch);
     try {
         auto out = std::make_shared<lx3::LinearImage>();
         out->width=cw; out->height=ch; out->fromRaw=src->fromRaw; out->autoEv=src->autoEv; out->seed=src->seed;
         out->lin.resize(size_t(cw)*ch*3);
-        const float eye=p[11]*w;
+        auto strength=[](float v) { v=std::clamp(v,0.f,1.f); return v*(.65f+.35f*v); };
+        const float slim=strength(p[16]), jaw=strength(p[25]), soften=strength(p[8]);
+        std::vector<portrait::Face> faces;
+        if(slim || jaw || soften) for(int i=26;i<count;i+=37) {
+            if(p[i+2]*w>1) faces.emplace_back(p+i,w,h);
+        }
+        std::vector<LiquifyPush> strokes;
+        if (liqData && liqCount >= 6) {
+            const int nStrokes = std::min(64, liqCount / 6);
+            const float minDim = float(std::min(w, h));
+            strokes.reserve(nStrokes);
+            for (int i = 0; i < nStrokes; ++i) {
+                const float* s = liqData + i * 6;
+                if (!std::isfinite(s[0]) || !std::isfinite(s[1]) || !std::isfinite(s[2]) || !std::isfinite(s[3])) continue;
+                const float r = std::clamp(std::isfinite(s[4]) ? s[4] : 0.12f, 0.02f, 0.30f) * minDim;
+                const float st = std::clamp(std::isfinite(s[5]) ? s[5] : 0.65f, 0.05f, 1.0f);
+                strokes.push_back({s[0] * w, s[1] * h, s[2] * w, s[3] * h, r, st});
+            }
+        }
         auto pixel=[&](int x,int y){ return &src->lin[(size_t(y)*w+x)*3]; };
         for (int y=0;y<ch;++y) for (int x=0;x<cw;++x) {
-            const int sy=top+y;
-            float sx=float(left+x);
-            if (p[16]>0 && eye>1) {
-                float shift=0;
-                for(int j=12;j<=14;j+=2){
-                    const float weight=std::max(0.f,1-std::hypot(sx-p[j]*w,sy-p[j+1]*h)/(1.1f*eye));
-                    shift+=(p[9]-p[j])*w*.16f*p[16]*weight*weight;
+            float sx=float(left+x), fy=float(top+y);
+            // Apply manual liquify push strokes in reverse order (inverse mapping of Forward Warp)
+            for (int si = int(strokes.size()) - 1; si >= 0; --si) {
+                const auto& st = strokes[si];
+                const float dist = std::hypot(sx - st.x1, fy - st.y1);
+                if (dist >= st.radius) continue;
+                const float wgt = portrait::wendlandC2(dist / st.radius);
+                float dx = (st.x1 - st.x0) * st.strength;
+                float dy = (st.y1 - st.y0) * st.strength;
+                const float mag = std::hypot(dx, dy);
+                const float maxStep = st.radius * 0.48f;
+                if (mag > maxStep && mag > 1e-4f) {
+                    const float sc = maxStep / mag;
+                    dx *= sc; dy *= sc;
                 }
-                sx-=shift;
+                sx -= dx * wgt;
+                fy -= dy * wgt;
             }
-            if (p[17]>0) {
-                const float dx=(sx-p[22]*w)/(.30f*w), dy=(sy-p[23]*h)/(.22f*h);
-                const float weight=std::max(0.f,1-dx*dx-dy*dy);
-                sx+=(sx-p[22]*w)*.30f*p[17]*weight*weight;
+            if (slim || jaw) {
+                portrait::Point best{};
+                for(const auto& face:faces) {
+                    auto d=face.displacement(sx,fy,slim,jaw);
+                    if(d.x*d.x+d.y*d.y>best.x*best.x+best.y*best.y) best=d;
+                }
+                sx+=best.x; fy+=best.y;
             }
+            if (p[17] > 1e-4f) {
+                // Compact C2 Wendland hourglass torso warp: stays tight on the waist without bending adjacent arms.
+                const float wx = p[22] * w, wy = p[23] * h;
+                const float rx = std::max(32.f, 0.175f * w);
+                const float ry = std::max(36.f, 0.24f * h);
+                const float u = (sx - wx) / rx;
+                const float v = (fy - wy) / ry;
+                const float au = std::abs(u), av = std::abs(v);
+                if (au < 1.f && av < 1.f) {
+                    const float envV = portrait::wendlandC2(av);
+                    const float envH = (1.f - au * au) * (1.f - au * au);
+                    const float waistAmt = std::clamp(p[17], 0.f, 1.f);
+                    sx += (sx - wx) * (0.48f * waistAmt * envV * envH);
+                    fy -= (fy - wy) * (0.05f * waistAmt * envV * envH);
+                }
+            }
+            if (!std::isfinite(fy)) fy = float(top + y);
+            if (!std::isfinite(sx)) sx = float(left + x);
+            fy=std::clamp(fy,0.f,float(h-1));
+            const int sy=int(fy), jy=std::min(sy+1,h-1);
             sx=std::clamp(sx,0.f,float(w-1));
             const int ix=int(sx), jx=std::min(ix+1,w-1);
             const auto a=pixel(ix,sy), b=pixel(jx,sy);
             float c[3];
-            for(int k=0;k<3;++k) c[k]=(a[k]+(b[k]-a[k])*(sx-ix))/4096.f;
+            const auto d=pixel(ix,jy), e=pixel(jx,jy);
+            for(int k=0;k<3;++k) {
+                float upper=a[k]+(b[k]-a[k])*(sx-ix);
+                float lower=d[k]+(e[k]-d[k])*(sx-ix);
+                c[k]=(upper+(lower-upper)*(fy-sy))/4096.f;
+            }
             const float lum=.2126f*c[0]+.7152f*c[1]+.0722f*c[2];
             const float l=std::min(lum,1.f);
             const float mid=4*l*(1-l);
+            const float invL=1.f-l;
+            const float whitesAmt=std::clamp(p[9],-1.f,1.f);
+            const float blacksAmt=std::clamp(p[10],-1.f,1.f);
+            const float fadeAmt=std::clamp(p[12],0.f,1.f);
+            // Highlights also recover linear RAW headroom above 1.0 when pulled negative.
+            const float hiHeadroom=lum>1.f ? (lum-1.f)*std::min(0.f,p[5])*.45f : 0.f;
             const float delta=mid*(.22f*p[0]+.16f*p[1]*(1.4f-l))
-                +.45f*p[6]*(1-l)*(1-l)*std::min(1.f,l*8)
-                +.45f*p[5]*l*l*std::min(1.f,(1-l)*8)+(lum-.5f)*.75f*p[2];
+                +.45f*p[6]*invL*invL*std::min(1.f,l*8)
+                +.45f*p[5]*l*l*std::min(1.f,invL*8)+hiHeadroom
+                +.30f*whitesAmt*l*l*(.35f+.65f*std::min(lum,2.f))
+                +.22f*blacksAmt*invL*invL*invL
+                +.09f*fadeAmt*invL*invL
+                +(lum-.5f)*.75f*p[2];
             const float chroma=std::min(1.f,*std::max_element(c,c+3)-*std::min_element(c,c+3));
-            const float sat=1+p[3]+p[4]*(1-chroma)*(1-chroma)*.8f;
-            float smooth=0;
-            if(p[8]>0 && eye>1){
-                const float dx=(sx-p[9]*w)/(1.08f*eye),dy=(sy-p[10]*h-.30f*eye)/(1.45f*eye);
-                smooth=p[8]*std::clamp(2*(1-dx*dx-dy*dy),0.f,1.f);
-            }
+            const float sat=std::max(0.f,1+p[3]+p[4]*(1-chroma)*(1-chroma)*.8f);
+            // Spatial ops (chromaNoise, skin smoothing, clarity, sharpness) now execute via OpenCV in OpenCvOps.kt.
             for(int k=0;k<3;++k){
-                float detail=0;
-                if(smooth>0 || p[7]>0){
-                    const float avg=(pixel(std::max(0,ix-1),sy)[k]+pixel(jx,sy)[k]+
-                        pixel(ix,std::max(0,sy-1))[k]+pixel(ix,std::min(h-1,sy+1))[k])/(4.f*4096);
-                    const float d=c[k]-avg;
-                    detail=d*(1.6f*p[7]-smooth*std::max(0.f,1-std::abs(d)*16));
-                }
                 out->lin[(size_t(y)*cw+x)*3+k]=uint16_t(std::lround(std::clamp(
-                    (lum+delta+(c[k]-lum)*sat+detail)*4096.f,0.f,65535.f)));
+                    (lum+delta+(c[k]-lum)*sat)*4096.f,0.f,65535.f)));
             }
         }
         return registerImage(out);
     } catch(const std::bad_alloc&) { return 0; }
+}
+
+// Prepare an independent linear RGB source; preserve RAW headroom, metering and grain seed.
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_lx3_mfilm_nativebridge_PhotoEditor_nativePrepare(JNIEnv* env, jobject, jlong handle, jfloatArray values) {
+    if (!values) return 0;
+    const auto src = acquireImage(handle);
+    const int count = env->GetArrayLength(values);
+    if (!src || count < 26 || count > 26 + 16 * 37) return 0;
+    float p[26 + 16 * 37];
+    env->GetFloatArrayRegion(values, 0, count, p);
+    return prepareLinearImpl(src, p, count, nullptr, 0);
+}
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_lx3_mfilm_nativebridge_PhotoEditor_nativePrepareWithLiquify(
+    JNIEnv* env, jobject, jlong handle, jfloatArray values, jfloatArray liquify
+) {
+    if (!values) return 0;
+    const auto src = acquireImage(handle);
+    const int count = env->GetArrayLength(values);
+    if (!src || count < 26 || count > 26 + 16 * 37) return 0;
+    float p[26 + 16 * 37];
+    env->GetFloatArrayRegion(values, 0, count, p);
+    const int liqCount = liquify ? std::min(64 * 6, env->GetArrayLength(liquify)) : 0;
+    float liq[64 * 6];
+    if (liqCount > 0) env->GetFloatArrayRegion(liquify, 0, liqCount, liq);
+    return prepareLinearImpl(src, p, count, liqCount > 0 ? liq : nullptr, liqCount);
 }

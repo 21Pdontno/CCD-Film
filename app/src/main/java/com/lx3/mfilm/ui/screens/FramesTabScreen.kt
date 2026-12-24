@@ -1,6 +1,6 @@
 package com.lx3.mfilm.ui.screens
 
-import android.graphics.Bitmap
+import com.lx3.mfilm.platform.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -22,9 +22,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.FileUpload
 import androidx.compose.material.icons.outlined.OpenWith
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.RestartAlt
@@ -33,6 +36,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -42,7 +47,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextStyle
@@ -51,7 +55,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lx3.mfilm.model.CameraPhotoItem
+import com.lx3.mfilm.model.DiyFrameAspect
+import com.lx3.mfilm.model.DiyFrameBackdrop
+import com.lx3.mfilm.model.DiyFrameConfig
 import com.lx3.mfilm.model.FilmFrameStyle
+import com.lx3.mfilm.model.FilmStock
 import com.lx3.mfilm.ui.FrameStudioState
 import com.lx3.mfilm.ui.components.FrameStyleMiniCard
 import com.lx3.mfilm.ui.components.springBounceClick
@@ -62,11 +70,15 @@ import kotlin.math.abs
 fun FramesTabScreen(
     state: FrameStudioState,
     cameraPhotos: List<CameraPhotoItem>,
+    filmStocks: List<FilmStock>,
     thumbnails: Map<String, Bitmap>,
     onRequestThumb: (CameraPhotoItem) -> Unit,
     onSelectCameraPhoto: (CameraPhotoItem) -> Unit,
     onPickLocalPhotoForFrame: () -> Unit,
+    onSelectFilm: (Int) -> Unit,
     onSelectStyle: (FilmFrameStyle) -> Unit,
+    onUpdateDiyFrame: ((DiyFrameConfig) -> DiyFrameConfig) -> Unit,
+    onImportDiyPng: () -> Unit,
     onToggleWatermark: (Boolean) -> Unit,
     onPanZoomFrame: (Float, Float, Float) -> Unit,
     onResetFrameCrop: () -> Unit,
@@ -74,11 +86,10 @@ fun FramesTabScreen(
     onExportFramed: () -> Unit
 ) {
     val isCropModified = abs(state.cropOffsetX) > 0.01f || abs(state.cropOffsetY) > 0.01f || state.cropZoom > 1.02f
-    val supportsWatermark = state.selectedStyle in setOf(
-        FilmFrameStyle.POLAROID_600,
-        FilmFrameStyle.INSTAX_MINI,
-        FilmFrameStyle.SLIDE_MOUNT, FilmFrameStyle.ALBUMEN_CARD,
-        FilmFrameStyle.GALLERY_EXIF
+    val supportsWatermark = state.selectedStyle !in setOf(
+        FilmFrameStyle.NONE,
+        FilmFrameStyle.FILM_35MM,
+        FilmFrameStyle.DARKROOM_FILED
     )
 
     Column(
@@ -155,6 +166,7 @@ fun FramesTabScreen(
                 .fillMaxWidth()
                 .weight(1f)
                 .padding(horizontal = 18.dp, vertical = 6.dp)
+                .wheelZoom { if(state.selectedStyle!=FilmFrameStyle.NONE) onPanZoomFrame(0f,0f,it) }
                 .pointerInput(state.selectedStyle, state.sourceName) {
                     if (state.selectedStyle != FilmFrameStyle.NONE) {
                         detectTransformGestures { _, pan, zoom, _ ->
@@ -181,7 +193,7 @@ fun FramesTabScreen(
                 }
                 state.previewBitmap != null -> {
                     Image(
-                        bitmap = state.previewBitmap.asImageBitmap(),
+                        bitmap = state.previewBitmap.displayImage(),
                         contentDescription = state.selectedStyle.label,
                         contentScale = ContentScale.Fit,
                         modifier = Modifier.fillMaxSize()
@@ -261,7 +273,7 @@ fun FramesTabScreen(
                         )
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            text = "宝丽来 · 拍立得 · 反转片 · 35mm · 画廊白边",
+                            text = "宝丽来 · 拍立得 · 反转片 · 蛋白纸托 · 35mm · 画廊白边",
                             color = DarkroomColors.TextMuted,
                             fontSize = 12.sp
                         )
@@ -295,7 +307,7 @@ fun FramesTabScreen(
                     ) {
                         if (bmp != null) {
                             Image(
-                                bitmap = bmp.asImageBitmap(),
+                                bitmap = bmp.displayImage(),
                                 contentDescription = item.baseName,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize()
@@ -320,12 +332,58 @@ fun FramesTabScreen(
             ) {
                 val orderedStyles = listOf(
                     FilmFrameStyle.POLAROID_600,
+                    FilmFrameStyle.POLAROID_BLACK,
                     FilmFrameStyle.INSTAX_MINI,
-                    FilmFrameStyle.SLIDE_MOUNT, FilmFrameStyle.ALBUMEN_CARD,
+                    FilmFrameStyle.INSTAX_WIDE,
+                    FilmFrameStyle.FILM_120_6X6,
                     FilmFrameStyle.FILM_35MM,
+                    FilmFrameStyle.DARKROOM_FILED,
+                    FilmFrameStyle.SLIDE_MOUNT,
+                    FilmFrameStyle.ALBUMEN_CARD,
                     FilmFrameStyle.GALLERY_EXIF,
+                    FilmFrameStyle.BLUR_GLASS,
+                    FilmFrameStyle.DIY_CUSTOM,
                     FilmFrameStyle.NONE
                 )
+                // Quick film stock selector strip right inside Frame Studio
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(bottom = 8.dp)
+                ) {
+                    item {
+                        val active = state.selectedFilmIndex < 0
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (active) DarkroomColors.AmberDim else DarkroomColors.BgRaised,
+                            border = BorderStroke(0.8.dp, if (active) DarkroomColors.AmberAccent else DarkroomColors.BorderHairline),
+                            modifier = Modifier.springBounceClick { onSelectFilm(-99) }
+                        ) {
+                            Text(
+                                text = "原片",
+                                color = if (active) DarkroomColors.AmberAccent else DarkroomColors.TextSecondary,
+                                fontSize = 11.sp,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                    items(filmStocks, key = { it.key }) { stock ->
+                        val active = state.selectedFilmIndex == stock.index
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (active) DarkroomColors.AmberDim else DarkroomColors.BgRaised,
+                            border = BorderStroke(0.8.dp, if (active) DarkroomColors.AmberAccent else DarkroomColors.BorderHairline),
+                            modifier = Modifier.springBounceClick { onSelectFilm(stock.index) }
+                        ) {
+                            Text(
+                                text = stock.shortName,
+                                color = if (active) DarkroomColors.AmberAccent else DarkroomColors.TextSecondary,
+                                fontSize = 11.sp,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -337,6 +395,16 @@ fun FramesTabScreen(
                             onClick = { onSelectStyle(style) }
                         )
                     }
+                }
+
+                // DIY Frame Workshop Controls when DIY_CUSTOM is selected
+                if (state.selectedStyle == FilmFrameStyle.DIY_CUSTOM) {
+                    Spacer(Modifier.height(8.dp))
+                    DiyFrameWorkshopBar(
+                        config = state.diyFrame,
+                        onUpdate = onUpdateDiyFrame,
+                        onImportPng = onImportDiyPng
+                    )
                 }
 
                 Spacer(Modifier.height(10.dp))
@@ -420,5 +488,132 @@ fun FramesTabScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun DiyFrameWorkshopBar(
+    config: DiyFrameConfig,
+    onUpdate: ((DiyFrameConfig) -> DiyFrameConfig) -> Unit,
+    onImportPng: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(136.dp)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        // Backdrop & PNG import
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                items(DiyFrameBackdrop.entries) { bg ->
+                    val active = config.customPngPath == null && config.backdrop == bg
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (active) DarkroomColors.AmberDim else DarkroomColors.BgRaised,
+                        border = BorderStroke(0.8.dp, if (active) DarkroomColors.AmberAccent else DarkroomColors.BorderHairline),
+                        modifier = Modifier.clickable { onUpdate { it.copy(backdrop = bg, customPngPath = null) } }
+                    ) {
+                        Text(
+                            text = bg.label,
+                            color = if (active) DarkroomColors.AmberAccent else DarkroomColors.TextSecondary,
+                            fontSize = 10.sp,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = if (config.customPngPath != null) DarkroomColors.AmberDim else DarkroomColors.BgRaised,
+                border = BorderStroke(0.8.dp, if (config.customPngPath != null) DarkroomColors.AmberAccent else DarkroomColors.BorderHairline),
+                modifier = Modifier.clickable(onClick = onImportPng)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Icon(Icons.Outlined.FileUpload, contentDescription = null, tint = DarkroomColors.AmberAccent, modifier = Modifier.size(12.dp))
+                    Text(if (config.customPngPath != null) "换PNG框" else "导入PNG", color = DarkroomColors.AmberAccent, fontSize = 10.sp)
+                }
+            }
+        }
+
+        // Aspect ratio + EXIF building block toggles
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(DiyFrameAspect.entries) { asp ->
+                val active = config.aspect == asp
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (active) DarkroomColors.AmberDim else DarkroomColors.BgRaised,
+                    border = BorderStroke(0.8.dp, if (active) DarkroomColors.AmberAccent else DarkroomColors.BorderHairline),
+                    modifier = Modifier.clickable { onUpdate { it.copy(aspect = asp) } }
+                ) {
+                    Text(asp.label, color = if (active) DarkroomColors.AmberAccent else DarkroomColors.TextSecondary, fontSize = 10.sp, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
+                }
+            }
+            item {
+                DiyToggleChip("阴影", config.showShadow) { onUpdate { it.copy(showShadow = !it.showShadow) } }
+            }
+            item {
+                DiyToggleChip("机型", config.showCamera) { onUpdate { it.copy(showCamera = !it.showCamera) } }
+            }
+            item {
+                DiyToggleChip("胶卷", config.showFilm) { onUpdate { it.copy(showFilm = !it.showFilm) } }
+            }
+            item {
+                DiyToggleChip("EXIF", config.showExif) { onUpdate { it.copy(showExif = !it.showExif) } }
+            }
+            item {
+                DiyToggleChip("日期", config.showDate) { onUpdate { it.copy(showDate = !it.showDate) } }
+            }
+        }
+
+        // Compact sliders for Padding & Corner Radius
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.height(28.dp)) {
+            Text("留白", color = DarkroomColors.TextSecondary, fontSize = 10.sp, modifier = Modifier.width(34.dp))
+            Slider(
+                value = config.paddingFraction,
+                onValueChange = { v -> onUpdate { it.copy(paddingFraction = v) } },
+                valueRange = 0.02f..0.16f,
+                colors = SliderDefaults.colors(thumbColor = DarkroomColors.AmberAccent, activeTrackColor = DarkroomColors.AmberAccent),
+                modifier = Modifier.weight(1f)
+            )
+            Text("圆角", color = DarkroomColors.TextSecondary, fontSize = 10.sp, modifier = Modifier.width(34.dp))
+            Slider(
+                value = config.cornerRadiusFraction,
+                onValueChange = { v -> onUpdate { it.copy(cornerRadiusFraction = v) } },
+                valueRange = 0f..0.06f,
+                colors = SliderDefaults.colors(thumbColor = DarkroomColors.AmberAccent, activeTrackColor = DarkroomColors.AmberAccent),
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun DiyToggleChip(label: String, active: Boolean, onClick: () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = if (active) DarkroomColors.AmberDim else DarkroomColors.BgRaised,
+        border = BorderStroke(0.8.dp, if (active) DarkroomColors.AmberAccent else DarkroomColors.BorderHairline),
+        modifier = Modifier.clickable(onClick = onClick)
+    ) {
+        Text(
+            text = label,
+            color = if (active) DarkroomColors.AmberAccent else DarkroomColors.TextMuted,
+            fontSize = 10.sp,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+        )
     }
 }

@@ -10,11 +10,13 @@ import com.lx3.mfilm.export.*
 import java.io.File
 
 class AdjustmentChecks : Instrumentation() {
+    private var formats=false
     private var recipeUi = false
     private var cameraRecipes = false
     private var gestures = false
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
+        formats=arguments?.getString("formats")=="true"
         recipeUi=arguments?.getString("recipeUi")=="true"
         cameraRecipes = arguments?.getString("cameraRecipes")=="true"
         gestures = arguments?.getString("gestures") == "true"
@@ -32,6 +34,46 @@ class AdjustmentChecks : Instrumentation() {
                 return
             }
             NativeFilmEngine.ensureInitialized(targetContext)
+            if(formats) {
+                val sources=File(targetContext.filesDir,"check-raw").listFiles().orEmpty()
+                check(sources.isNotEmpty())
+                val aliases=mapOf("arw" to "IW","rw2" to "AW2")
+                for((ext,alias) in aliases) {
+                    val source=sources.firstOrNull { it.extension.equals(ext,true) } ?: continue
+                    val probe=File.createTempFile("alias_",".$alias",targetContext.cacheDir)
+                    try {
+                        source.copyTo(probe,true)
+                        val h=NativeFilmEngine.decodeRawToHandle(probe,512,true)
+                        check(h!=0L && alias.lowercase() in ALL_RAW_EXTS)
+                        NativeFilmEngine.releaseHandle(h)
+                    } finally { probe.delete() }
+                }
+                val report=sources.sortedBy { it.name }.map { file ->
+                    val thumb=NativeFilmEngine.extractRawThumbnailBitmap(file)
+                    val thumbOK=thumb!=null
+                    thumb?.recycle()
+                    val sizes=listOf(1440,0).map { dim ->
+                        val h=NativeFilmEngine.decodeRawToHandle(file,dim,dim!=0)
+                        try {
+                            val size=NativeFilmEngine.getImageSize(h)
+                            if(size==null) "FAIL" else {
+                                val b=Bitmap.createBitmap(size.first,size.second,Bitmap.Config.ARGB_8888)
+                                try {
+                                    check(NativeFilmEngine.render(h,DevelopSettings(),false,b))
+                                    if(dim==0) java.io.ByteArrayOutputStream().use {
+                                        check(b.compress(Bitmap.CompressFormat.JPEG,90,it) && it.size()>1000)
+                                    }
+                                } finally { b.recycle() }
+                                "${size.first}x${size.second}"
+                            }
+                        } finally { NativeFilmEngine.releaseHandle(h) }
+                    }
+                    "${file.name} thumb=$thumbOK $sizes"
+                }
+                result.putString("stream",report.joinToString("\n"))
+                finish(if(report.any { "FAIL" in it || "false" in it }) Activity.RESULT_CANCELED else Activity.RESULT_OK,result)
+                return
+            }
             fun base(src:Bitmap,a:PhotoAdjustments,face:FaceRegion?):Bitmap {
                 val h=NativeFilmEngine.loadBitmapToHandle(src)
                 try { return checkNotNull(PhotoEditor.renderSource(h,a,face,false) { raw,out ->
@@ -93,6 +135,15 @@ class AdjustmentChecks : Instrumentation() {
                 PhotoAdjustments(waist=.8f))
             val patternReference=reference(pattern)
             for(p in params) check(!base(pattern.copy(Bitmap.Config.ARGB_8888,true),p,null).sameAs(patternReference)) { p.toString() }
+            val anchor=FaceRegion(.5f,.40f,.22f,.34f,.55f,.66f,.55f)
+            val lower=base(pattern,PhotoAdjustments(jawTrim=1f),anchor)
+            val slim=base(pattern,PhotoAdjustments(slim=1f),anchor)
+            check(!slim.sameAs(lower) && !lower.sameAs(patternReference))
+            for (x in 0 until w) for(y in 0 until w) {
+                if(y<105 || x<24 || x>232 || x in 120..135) {
+                    check(slim.getPixel(x,y)==patternReference.getPixel(x,y)) { "protected pixel $x,$y" }
+                }
+            }
             val crop=base(pattern.copy(Bitmap.Config.ARGB_8888,true),PhotoAdjustments(ratio=.5f,x=1f),null)
             check(crop.width==128 && crop.height==256 && crop.getPixel(10,20)==patternReference.getPixel(10,20))
             val meta = FrameMetadata(cropZoom=2f,cropOffsetX=.8f)

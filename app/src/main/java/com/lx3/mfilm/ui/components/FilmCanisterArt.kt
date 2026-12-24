@@ -1,7 +1,6 @@
 package com.lx3.mfilm.ui.components
 
-import android.content.Context
-import android.graphics.BitmapFactory
+import com.lx3.mfilm.platform.*
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -55,12 +54,10 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -81,7 +78,7 @@ object CanisterBitmapCache {
         cache[key]?.let { return it }
         return runCatching {
             context.assets.open("canisters/$key.webp").use { stream ->
-                BitmapFactory.decodeStream(stream)?.asImageBitmap()
+                BitmapFactory.decodeStream(stream)?.displayImage()
             }
         }.getOrNull()?.also { bmp ->
             cache[key] = bmp
@@ -128,10 +125,9 @@ fun FilmCanisterPhoto(
     stock: FilmStock,
     modifier: Modifier = Modifier.size(92.dp)
 ) {
-    val context = LocalContext.current
-    val bmp = remember(stock.key) {
-        CanisterBitmapCache.get(context, stock.key)
-            ?: CanisterBitmapCache.get(context, "sf_portra400")
+    val context = platformContext()
+    val bmp = remember(stock.key, stock.isCcd) {
+        if (stock.isCcd) null else CanisterBitmapCache.get(context, stock.key)
     }
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
         if (bmp != null) {
@@ -141,6 +137,139 @@ fun FilmCanisterPhoto(
                 contentScale = ContentScale.Fit,
                 modifier = Modifier.matchParentSize()
             )
+        } else if (stock.isCcd) {
+            // Skeuomorphic retro compact digital CCD camera body
+            Box(modifier = Modifier.matchParentSize(), contentAlignment = Alignment.Center) {
+                Canvas(modifier = Modifier.matchParentSize()) {
+                    val w = size.width
+                    val h = size.height
+                    // Shutter button on top-right
+                    drawRoundRect(
+                        color = Color(0xFFD4CFC7),
+                        topLeft = Offset(w * 0.68f, h * 0.17f),
+                        size = Size(w * 0.16f, h * 0.08f),
+                        cornerRadius = CornerRadius(4f, 4f)
+                    )
+                    // Metallic compact camera body
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(
+                                stock.canisterBg.copy(alpha = 0.96f),
+                                stock.canisterBg.copy(alpha = 0.78f)
+                            )
+                        ),
+                        topLeft = Offset(w * 0.08f, h * 0.23f),
+                        size = Size(w * 0.84f, h * 0.56f),
+                        cornerRadius = CornerRadius(w * 0.10f, w * 0.10f)
+                    )
+                    // Subtle grip stripe on left
+                    drawRoundRect(
+                        color = stock.canisterStripe.copy(alpha = 0.85f),
+                        topLeft = Offset(w * 0.08f, h * 0.23f),
+                        size = Size(w * 0.16f, h * 0.56f),
+                        cornerRadius = CornerRadius(w * 0.08f, w * 0.08f)
+                    )
+                    // Flash window (top-left of front face)
+                    drawRoundRect(
+                        color = Color(0xFFF2EFE6),
+                        topLeft = Offset(w * 0.29f, h * 0.30f),
+                        size = Size(w * 0.17f, h * 0.08f),
+                        cornerRadius = CornerRadius(3f, 3f)
+                    )
+                    // Lens barrel outer metallic ring
+                    val cx = w * 0.57f
+                    val cy = h * 0.54f
+                    val rOuter = w * 0.22f
+                    drawCircle(color = Color(0xFF1A1A1A), radius = rOuter, center = Offset(cx, cy))
+                    drawCircle(color = stock.accentColor, radius = rOuter * 0.88f, center = Offset(cx, cy), style = Stroke(width = 2.2f))
+                    // Inner glass element with subtle blue-violet coating glint
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(Color(0xFF334B6B), Color(0xFF10151C), Color(0xFF07080A)),
+                            center = Offset(cx - rOuter * 0.22f, cy - rOuter * 0.22f),
+                            radius = rOuter * 0.85f
+                        ),
+                        radius = rOuter * 0.66f,
+                        center = Offset(cx, cy)
+                    )
+                    drawCircle(color = Color.White.copy(alpha = 0.55f), radius = rOuter * 0.14f, center = Offset(cx - rOuter * 0.24f, cy - rOuter * 0.24f))
+                }
+                Text(
+                    text = stock.codeLabel.substringBefore(' '),
+                    color = Color.White.copy(alpha = 0.92f),
+                    fontSize = 8.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 6.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(Color.Black.copy(alpha = 0.62f))
+                        .padding(horizontal = 5.dp, vertical = 1.dp)
+                )
+            }
+        } else {
+            // Stylized 35mm metal film canister for newly added stocks without a studio WebP yet
+            Box(modifier = Modifier.matchParentSize(), contentAlignment = Alignment.Center) {
+                Canvas(modifier = Modifier.matchParentSize()) {
+                    val w = size.width
+                    val h = size.height
+                    // Top spool knob
+                    drawRoundRect(
+                        color = Color(0xFF242321),
+                        topLeft = Offset(w * 0.36f, h * 0.06f),
+                        size = Size(w * 0.28f, h * 0.11f),
+                        cornerRadius = CornerRadius(4f, 4f)
+                    )
+                    // Top & bottom metal caps
+                    drawRoundRect(
+                        color = Color(0xFF1A1918),
+                        topLeft = Offset(w * 0.18f, h * 0.15f),
+                        size = Size(w * 0.64f, h * 0.08f),
+                        cornerRadius = CornerRadius(4f, 4f)
+                    )
+                    drawRoundRect(
+                        color = Color(0xFF1A1918),
+                        topLeft = Offset(w * 0.18f, h * 0.84f),
+                        size = Size(w * 0.64f, h * 0.08f),
+                        cornerRadius = CornerRadius(4f, 4f)
+                    )
+                    // Cylindrical canister body with subtle metallic shading
+                    drawRect(
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(
+                                stock.canisterBg.copy(alpha = 0.78f),
+                                stock.canisterBg,
+                                stock.canisterBg.copy(alpha = 0.70f)
+                            )
+                        ),
+                        topLeft = Offset(w * 0.20f, h * 0.22f),
+                        size = Size(w * 0.60f, h * 0.63f)
+                    )
+                    // Accent brand stripe
+                    drawRect(
+                        color = stock.canisterStripe,
+                        topLeft = Offset(w * 0.20f, h * 0.64f),
+                        size = Size(w * 0.60f, h * 0.13f)
+                    )
+                }
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = stock.brand.take(6),
+                        color = Color.White.copy(alpha = 0.92f),
+                        fontSize = 8.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.Monospace
+                    )
+                    Text(
+                        text = stock.isoLabel,
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontFamily = FontFamily.Monospace
+                    )
+                }
+            }
         }
     }
 }
@@ -236,6 +365,15 @@ fun SkeuomorphicFilmWheel(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(if (compact) 104.dp else 122.dp)
+                    .wheelStep { step ->
+                        val cur = stocks.indexOfFirst { it.index == selectedFilmIndex }.coerceAtLeast(0)
+                        val next = (cur + step).coerceIn(0, stocks.lastIndex)
+                        if (next != cur) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSelectFilm(stocks[next].index)
+                            scope.launch { listState.animateScrollToItem(next) }
+                        }
+                    }
             ) {
                 itemsIndexed(stocks, key = { _, s -> s.key }) { idx, stock ->
                     val isCenter = idx == centeredListIndex || (centeredListIndex < 0 && stock.index == selectedFilmIndex)
@@ -324,21 +462,27 @@ fun SkeuomorphicFilmWheel(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(4.dp))
             Box(
                 modifier = Modifier
-                    .size(26.dp)
-                    .clip(CircleShape)
-                    .background(DarkroomColors.BgRaised)
+                    .size(36.dp)
                     .springBounceClick { onToggleFavorite(activeStock.key) },
                 contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = if (isFav) Icons.Filled.Star else Icons.Outlined.StarBorder,
-                    contentDescription = "收藏胶卷",
-                    tint = if (isFav) DarkroomColors.AmberAccent else DarkroomColors.TextMuted,
-                    modifier = Modifier.size(14.dp)
-                )
+                Box(
+                    modifier = Modifier
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .background(DarkroomColors.BgRaised),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (isFav) Icons.Filled.Star else Icons.Outlined.StarBorder,
+                        contentDescription = "收藏胶卷",
+                        tint = if (isFav) DarkroomColors.AmberAccent else DarkroomColors.TextMuted,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
             }
         }
 
@@ -406,11 +550,17 @@ fun FrameStyleMiniCard(
                             cornerRadius = CornerRadius(4f, 4f)
                         )
                     }
-                    FilmFrameStyle.ALBUMEN_CARD, FilmFrameStyle.GALLERY_EXIF -> {
+                    FilmFrameStyle.GALLERY_EXIF -> {
                         drawRect(Color(0xFFF6F4EE), Offset(w * 0.06f, h * 0.08f), Size(w * 0.88f, h * 0.84f))
                         drawRect(Color(0xFF3E3C38), Offset(w * 0.14f, h * 0.15f), Size(w * 0.72f, h * 0.56f))
                         drawLine(Color(0xFF8C867B), Offset(w * 0.16f, h * 0.80f), Offset(w * 0.45f, h * 0.80f), strokeWidth = 2f)
                         drawLine(Color(0xFFB3ADA2), Offset(w * 0.62f, h * 0.80f), Offset(w * 0.84f, h * 0.80f), strokeWidth = 1.5f)
+                    }
+                    FilmFrameStyle.ALBUMEN_CARD -> {
+                        drawRoundRect(Color(0xFFE6DCC8), Offset(w * 0.14f, h * 0.04f), Size(w * 0.72f, h * 0.92f), CornerRadius(3f, 3f))
+                        drawRect(Color(0xFF5A4E42), Offset(w * 0.19f, h * 0.09f), Size(w * 0.62f, h * 0.72f))
+                        drawRect(Color(0xFF9E8866), Offset(w * 0.19f, h * 0.09f), Size(w * 0.62f, h * 0.72f), style = Stroke(width = 1.2f))
+                        drawLine(Color(0xFF8A7A62), Offset(w * 0.30f, h * 0.88f), Offset(w * 0.70f, h * 0.88f), strokeWidth = 1.6f)
                     }
                     FilmFrameStyle.INSTAX_MINI -> {
                         drawRoundRect(
@@ -453,6 +603,33 @@ fun FrameStyleMiniCard(
                             CornerRadius(4f, 4f)
                         )
                         drawLine(Color(0xFFBA3024), Offset(w * 0.20f, h * 0.16f), Offset(w * 0.50f, h * 0.16f), strokeWidth = 2.2f)
+                    }
+                    FilmFrameStyle.POLAROID_BLACK -> {
+                        drawRoundRect(Color(0xFF1D1C1B), Offset(w * 0.06f, h * 0.06f), Size(w * 0.88f, h * 0.88f), CornerRadius(2f, 2f))
+                        drawRect(Color(0xFF474542), Offset(w * 0.14f, h * 0.13f), Size(w * 0.72f, h * 0.56f))
+                    }
+                    FilmFrameStyle.INSTAX_WIDE -> {
+                        drawRoundRect(Color(0xFFF6F3EB), Offset(w * 0.04f, h * 0.14f), Size(w * 0.92f, h * 0.72f), CornerRadius(3f, 3f))
+                        drawRect(Color(0xFF3E3C38), Offset(w * 0.10f, h * 0.20f), Size(w * 0.80f, h * 0.44f))
+                    }
+                    FilmFrameStyle.FILM_120_6X6 -> {
+                        drawRect(Color(0xFF0E0D0C), Offset(w * 0.08f, h * 0.06f), Size(w * 0.84f, h * 0.88f))
+                        drawRect(Color(0xFF4A4742), Offset(w * 0.16f, h * 0.20f), Size(w * 0.68f, h * 0.60f))
+                        drawLine(Color(0xFFE8A842), Offset(w * 0.18f, h * 0.13f), Offset(w * 0.62f, h * 0.13f), strokeWidth = 1.8f)
+                    }
+                    FilmFrameStyle.DARKROOM_FILED -> {
+                        drawRect(Color(0xFFF3EFE6), Offset(w * 0.06f, h * 0.08f), Size(w * 0.88f, h * 0.84f))
+                        drawRect(Color(0xFF121110), Offset(w * 0.13f, h * 0.15f), Size(w * 0.74f, h * 0.70f))
+                        drawRect(Color(0xFF524E48), Offset(w * 0.20f, h * 0.22f), Size(w * 0.60f, h * 0.56f))
+                    }
+                    FilmFrameStyle.BLUR_GLASS -> {
+                        drawRoundRect(Color(0xFF3D474D), Offset(w * 0.06f, h * 0.08f), Size(w * 0.88f, h * 0.84f), CornerRadius(6f, 6f))
+                        drawRoundRect(Color(0xFF8C867B), Offset(w * 0.18f, h * 0.18f), Size(w * 0.64f, h * 0.56f), CornerRadius(4f, 4f))
+                    }
+                    FilmFrameStyle.DIY_CUSTOM -> {
+                        drawRoundRect(Color(0xFF2B2824), Offset(w * 0.06f, h * 0.08f), Size(w * 0.88f, h * 0.84f), CornerRadius(6f, 6f))
+                        drawRoundRect(Color(0xFFECA834), Offset(w * 0.16f, h * 0.18f), Size(w * 0.68f, h * 0.54f), CornerRadius(4f, 4f), style = Stroke(width = 2f))
+                        drawLine(Color(0xFFECA834), Offset(w * 0.22f, h * 0.82f), Offset(w * 0.78f, h * 0.82f), strokeWidth = 2f)
                     }
                 }
             }

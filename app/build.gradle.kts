@@ -89,9 +89,23 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("androidx.exifinterface:exifinterface:1.3.7")
     implementation("androidx.documentfile:documentfile:1.0.1")
+    // Shared metadata parser (replaces hand-rolled TIFF tag 0x002E & JPEG marker slicing)
+    implementation("com.drewnoakes:metadata-extractor:2.19.0")
+    // Official OpenCV Android SDK (replaces hand-rolled bilateral/denoise/resize/blur loops)
+    implementation("org.opencv:opencv:4.12.0")
+    // Jetpack DataStore & Coil 3 (matches Desktop)
+    implementation("androidx.datastore:datastore-preferences:1.1.4")
+    implementation("io.coil-kt.coil3:coil-compose:3.1.0")
 
-    // USB Mass Storage (MSC / FAT32) direct reader without root
-    implementation("me.jahnen.libaums:core:0.10.0")
+    // USB Mass Storage (MSC / FAT32) direct reader — upstream 0.10.0 AAR minus buggy ScsiBlockDevice (Issue #410 fixed in src/main/java)
+    implementation(files("libs/libaums-0.10.0-patched.aar"))
+
+    // Jetpack Media3 Transformer + OpenGL ES Effects for GPU video film grading
+    implementation("androidx.media3:media3-transformer:1.4.1")
+    implementation("androidx.media3:media3-effect:1.4.1")
+    implementation("androidx.media3:media3-common:1.4.1")
+    // Official ZXing core for standards-compliant QR codes on recipe share cards (Apache-2.0)
+    implementation("com.google.zxing:core:3.5.3")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

@@ -1,0 +1,887 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CCD-Film — 让每一台老相机，焕发胶片新机</title>
+  <meta name="description" content="面向老 CCD 与数码相机的一站式离线胶片暗房（Android & Windows）。手机直连读卡器解专有 RAW，32 款胶片模拟、10 款暗房相纸、真实拍立得与 35mm 胶片齿孔边框，不花高价也能出胶片质感。" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=Instrument+Serif:ital@0;1&family=Noto+Sans+SC:wght@300;400;500;600&family=Noto+Serif+SC:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/lxgw-wenkai-screen-webfont@1.7.0/style.min.css" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- 极简拟物棉纸悬浮导航栏 -->
+  <header class="nav" id="topNav">
+    <a href="#hero" class="nav-brand">
+      <span class="brand-lens" aria-hidden="true"></span>
+      <span>CCD-Film</span>
+    </a>
+
+    <nav class="nav-menu" aria-label="页面导航">
+      <a href="#painpoint">老机焕新</a>
+      <a href="#gallery">情绪摄影墙</a>
+      <a href="#studio">在线暗房试玩</a>
+      <a href="#canisters">胶片与相纸</a>
+      <a href="#portrait">人像与工作流</a>
+    </nav>
+
+    <a href="#download" id="navPrimaryDl" class="nav-dl" data-dl>
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+      <span>直接下载</span>
+    </a>
+  </header>
+
+  <main>
+    <!-- ===================================================================
+         1. 三幕电影级暗房叙事开场（纯摄影画册美学 · 零假机身 · 零冗余 UI）
+            第一幕 (0%–32%)  ：奶油棉纸杂志封面，雕塑级主标题与 4 张和纸胶带实拍拍立得交错呼吸，首屏一键直达下载
+            第二幕 (32%–72%) ：背景沉入酒红暗房，中央巨幅实拍原片随滚轮由暖金显影光亲手扫成 Kodak Gold 200 胶片
+            第三幕 (72%–100%)：暗房显影完成，左右浮现真实拍立得成品与摄影宣言，无缝衔接痛点拼贴与情绪摄影墙
+         =================================================================== -->
+    <section class="cinema-hero" id="hero">
+      <div class="cinema-sticky" id="cinemaSticky">
+        <!-- 深酒红暗房氛围遮罩（随滚轮在第二幕平滑亮起暗房安全灯感） -->
+        <div class="darkroom-backdrop" id="darkroomBackdrop" aria-hidden="true"></div>
+
+        <!-- 第一幕：独立摄影画册封面（左侧雕塑级杂志排版 + 右侧可点击翻阅的手作拍立得叠层、35mm胶片边与实体暗盒） -->
+        <div class="cover-spread" id="coverSpread">
+          <!-- 顶部与底部极细印刷发丝线（Kinfolk / 摄影画册骨架） -->
+          <div class="spread-folio top" id="spreadFolioTop" aria-hidden="true">
+            <span>N° 04 · ANALOG DARKROOM</span>
+            <span>32 FILM STOCKS · 10 PRINT PAPERS · 11 CCDS</span>
+          </div>
+
+          <div class="wrap spread-grid">
+            <!-- 左侧：左对齐杂志刊头主标题与直达下载 -->
+            <div class="cover-left" id="coverLeft">
+              <p class="cover-eyebrow">OFFLINE FILM DARKROOM · ANDROID &amp; WINDOWS</p>
+
+              <h1 class="cover-title">
+                <span class="t-line t-light">让每一台老相机，</span>
+                <span class="t-line t-bold">焕发<span class="t-accent">胶片<svg class="brush-underline" viewBox="0 0 180 16" fill="none" aria-hidden="true"><path d="M4 11C44 5 126 3 176 9" stroke="#B63A32" stroke-width="4.2" stroke-linecap="round" opacity="0.55"/></svg></span>新机<span class="t-punct">。</span></span>
+                <span class="t-en">Every Old CCD, Reborn in Silver Halide.</span>
+              </h1>
+
+              <p class="cover-sub">
+                2000 年代的老 CCD 保留着未经手机算法涂抹的<strong>完整原始噪点</strong>，进暗房反而更能长出迷人的银盐颗粒。手机插上读卡器秒解专有 RAW，32 款胶片、10 款相纸与真实拍立得边框一站式出片。
+              </p>
+
+              <div class="cover-cta-row">
+                <a id="heroPrimaryDl" class="btn-shutter" href="#download" data-dl>
+                  <span class="shutter-ring" aria-hidden="true"></span>
+                  <span class="dl-label">立即下载最新版</span>
+                </a>
+                <a id="heroSecondaryDl" class="btn-paper" href="#download" data-dl>切换另一端下载</a>
+                <a class="btn-ghost-link" href="#studio">在线试玩调色 →</a>
+              </div>
+
+              <div class="cover-meta-note" id="heroMetaNote">
+                Windows 10/11 x64 · Android 8.0+ · 100% 本地离线 · 原卡只读 · 免费开源
+              </div>
+            </div>
+
+            <!-- 右侧：真实手作叠放暗房桌面（点击主相片可像翻实体拍立得一样切图！） -->
+            <div class="cover-desk" id="coverDesk">
+              <!-- 右边缘斜露的 35mm 黑色实体胶片齿孔长条 -->
+              <div class="desk-filmstrip" id="deskFilmstrip" aria-hidden="true">
+                <div class="df-frame"><img src="assets/v2/tokyo_gold200.jpg" alt="" /><span>24A</span></div>
+                <div class="df-frame"><img src="assets/v2/kyoto_pro400h.jpg" alt="" /><span>25A</span></div>
+                <div class="df-frame"><img src="assets/v2/overpass_gold200.jpg" alt="" /><span>26A</span></div>
+              </div>
+
+              <!-- 后层斜叠拍立得 A（右上） -->
+              <figure class="desk-card back-top" id="deskBackTop" aria-hidden="true">
+                <span class="washi-tape tape-stripe"></span>
+                <img src="assets/v2/coffee_gold200.jpg" alt="" />
+                <figcaption>Gold 200 · Window</figcaption>
+              </figure>
+
+              <!-- 后层斜叠拍立得 B（左下） -->
+              <figure class="desk-card back-bottom" id="deskBackBottom" aria-hidden="true">
+                <span class="washi-tape tape-kraft"></span>
+                <img src="assets/v2/village_pro400h.jpg" alt="" />
+                <figcaption>Pro 400H · Coast</figcaption>
+              </figure>
+
+              <!-- 前景主角大拍立得（可点击切换 4 组情绪故事成片！） -->
+              <figure class="desk-card front-hero" id="deskFrontHero" role="button" tabindex="0" title="点击翻阅下一张真实胶片成片">
+                <span class="washi-tape tape-cream"></span>
+                <div class="front-photo-frame">
+                  <img id="coverHeroImg" src="assets/v2/umbrella_portra400.jpg" alt="海边橙伞与小狗 Kodak Portra 400 实拍" />
+                </div>
+                <figcaption>
+                  <span class="hand-script" id="coverHeroTitle">Orange Umbrella</span>
+                  <span class="front-stock-tag" id="coverHeroStock">PORTRA 400 · 01/04 ↻</span>
+                </figcaption>
+              </figure>
+
+              <!-- 真实 3D Portra 400 胶片暗盒静置在相纸右下角 + 暗房朱红圆印章 -->
+              <img class="desk-canister" id="deskCanister" src="assets/v2/canisters/sf_portra400.webp" alt="" aria-hidden="true" />
+              <div class="desk-stamp" id="deskStamp" aria-hidden="true">
+                <span>RAW</span>
+                <strong>35MM</strong>
+                <span>OFFLINE</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="spread-folio bottom" id="spreadFolioBottom" aria-hidden="true">
+            <span>LOCAL C++17 ENGINE · ZERO CLOUD UPLOAD</span>
+            <span>SCROLL TO DEVELOP ↓</span>
+          </div>
+        </div>
+
+        <!-- 第二幕 & 第三幕：暗房巨幅滚轮显影舞台 + 两侧真实拍立得成片展开 -->
+        <div class="develop-stage" id="developStage">
+          <div class="develop-header" id="developHeader">
+            <span class="dev-eyebrow" id="devEyebrow">DARKROOM PROCESS · RAW 16-BIT</span>
+            <h2 class="dev-headline" id="devHeadline">老相机的原始噪点，正是银盐颗粒的底色</h2>
+          </div>
+
+          <div class="develop-arena">
+            <!-- 第三幕从巨幅背后滑出的左右两张实拍拍立得 -->
+            <figure class="wing-polaroid wing-left" id="wingLeft" aria-hidden="true">
+              <span class="washi-tape tape-cream"></span>
+              <img src="assets/v2/sand_portra400.jpg" alt="" />
+              <figcaption>Summer Beach · Portra 400</figcaption>
+            </figure>
+
+            <figure class="wing-polaroid wing-right" id="wingRight" aria-hidden="true">
+              <span class="washi-tape tape-kraft"></span>
+              <img src="assets/v2/umbrella_portra400.jpg" alt="" />
+              <figcaption>Orange Umbrella · Portra 400</figcaption>
+            </figure>
+
+            <!-- 中央巨幅暗房显影相纸：随滚轮从原片亲手显影为 Kodak Gold 200 -->
+            <div class="develop-mat" id="developMat">
+              <div class="develop-photo-box">
+                <img class="dev-img-orig" src="assets/v2/overpass_orig.jpg" alt="普通数码相机拍摄的日落桥下原片" />
+                <img class="dev-img-film" id="devImgFilm" src="assets/v2/overpass_gold200.jpg" alt="经 CCD-Film 离线引擎显影的 Kodak Gold 200 胶片成片" />
+                <div class="dev-beam" id="devBeam" aria-hidden="true"></div>
+                <span class="dev-tag tag-left" id="devTagLeft">CAMERA RAW · 原片直出</span>
+                <span class="dev-tag tag-right" id="devTagRight">KODAK GOLD 200 · 暗房显影</span>
+              </div>
+              <div class="develop-mat-foot">
+                <span class="hand-script">Sunset Underpass · Local C++17 Engine</span>
+                <span class="mono-meta" id="devMeter">DEVELOPING 0%</span>
+              </div>
+            </div>
+          </div>
+
+          <p class="develop-closing" id="developClosing">
+            不用高价追捧网红专用机。任何老 CCD 与数码相机，插上读卡器就能一站式拥有耐看的胶片生命力。
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================
+         2. 痛点共鸣区：左侧拟物手账拼贴图 + 右侧核心痛点与三大价值
+         =================================================================== -->
+    <section class="section-paper" id="painpoint">
+      <div class="wrap pain-grid">
+        <!-- 左侧：拟物手账实拍拼贴（彻底补齐左侧视觉！） -->
+        <div class="pain-collage" id="painCollage">
+          <figure class="collage-card card-main">
+            <span class="washi-tape tape-top" aria-hidden="true"></span>
+            <img src="assets/v2/overpass_gold200.jpg" alt="日落桥下牵手漫步 Kodak Gold 200 实拍" loading="lazy" />
+            <figcaption>
+              <span class="hand-script">Golden Hour · Kodak Gold 200</span>
+              <span class="mono-meta">RAW 16-BIT · 保留原始噪点</span>
+            </figcaption>
+          </figure>
+
+          <figure class="collage-card card-side">
+            <span class="washi-tape tape-corner" aria-hidden="true"></span>
+            <img src="assets/v2/coffee_gold200.jpg" alt="午后窗光手捧热咖啡实拍" loading="lazy" />
+            <figcaption><span class="hand-script">Window Light · Afternoon</span></figcaption>
+          </figure>
+
+          <figure class="collage-card card-polaroid">
+            <div class="mini-polaroid-img">
+              <img src="assets/v2/sand_portra400.jpg" alt="夏日彩伞沙滩 Portra 400" loading="lazy" />
+            </div>
+            <figcaption class="hand-script">Summer Beach · Portra 400</figcaption>
+          </figure>
+
+          <div class="collage-sticker">
+            <strong>CCD 噪点 = 胶片灵魂</strong>
+            <span>不涂抹成塑料，留住真实颗粒</span>
+          </div>
+        </div>
+
+        <!-- 右侧：真实痛点与一站式解法 -->
+        <div class="pain-copy">
+          <p class="section-kicker">WHY CCD-FILM · 我们解决什么痛点</p>
+          <h2 class="section-heading">不必高价追捧网红专用机，<br />抽屉里的老相机就能出片。</h2>
+
+          <p class="pain-lead">
+            现在很多人花几百块淘回 2000 年代的老 CCD，看中的就是那种未经手机算法抹平的<strong>真实噪点与复古氛围</strong>。但老相机出厂没有胶片模拟，拍出来的 <code>.RW2 / .ARW / .CR2</code> 专有格式又极其难处理——电脑调色门槛太高，手机上更找不到顺手的一站式软件。
+          </p>
+
+          <div class="pain-cards">
+            <div class="pain-item">
+              <span class="pain-num">01</span>
+              <div>
+                <h4>完整原始噪点，越老越有胶片味</h4>
+                <p>CIELAB 多尺度算法只抽暗部紫绿脏彩噪，完整留住老 CCD 传感器真实的明暗微粒，顺势长出耐看的银盐颗粒质感。</p>
+              </div>
+            </div>
+            <div class="pain-item">
+              <span class="pain-num">02</span>
+              <div>
+                <h4>一台手机一站式完成全部修改</h4>
+                <p>从读卡器直连秒看专有 RAW、1–4 星初筛、套胶片相纸、自然人像微调到加拍立得边框导出，告别三四个软件来回倒腾。</p>
+              </div>
+            </div>
+            <div class="pain-item">
+              <span class="pain-num">03</span>
+              <div>
+                <h4>任何相机皆可用 · 100% 本地离线</h4>
+                <p>无论老 CCD、微单单反还是手机直出 JPG，通通能套出你想要的胶片色调；全程断网运行，对相机 SD 卡严格只读。</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================
+         3. 深酒红麻布「情绪故事摄影墙」+ 滚轮驱动 35mm 实体胶片长条
+         =================================================================== -->
+    <section class="section-burgundy" id="gallery">
+      <div class="wrap">
+        <div class="burgundy-head">
+          <div>
+            <p class="section-kicker light">ANALOG SCRAPBOOK · 情绪与故事</p>
+            <h2 class="section-heading light">每一张普通日常，<br />都值得被认真装裱</h2>
+          </div>
+          <p class="section-lead light">
+            以下 12 组情绪旅拍全部由 CCD-Film 本地 C++17 引擎实时显影直出，风格统一、光影温润。点击任意拍立得可放大细看颗粒与色阶。
+          </p>
+        </div>
+
+        <!-- 深酒红麻布上的 6 张胶带贴纸拍立得手作墙 -->
+        <div class="scrapbook-wall" id="scrapbookWall">
+          <figure class="scrap-item rot-n3" data-lightbox="assets/v2/umbrella_portra400.jpg" data-caption="海边橙伞与小狗 · Kodak Portra 400">
+            <span class="washi-tape tape-cream" aria-hidden="true"></span>
+            <div class="scrap-photo"><img src="assets/v2/umbrella_portra400.jpg" alt="海边橙伞老人与小狗" loading="lazy" /></div>
+            <figcaption>
+              <span class="hand-script">Orange Umbrella &amp; Dog</span>
+              <span class="scrap-stock">Portra 400</span>
+            </figcaption>
+          </figure>
+
+          <figure class="scrap-item rot-p2" data-lightbox="assets/v2/coffee_gold200.jpg" data-caption="午后窗边热咖啡 · Kodak Gold 200">
+            <span class="washi-tape tape-stripe" aria-hidden="true"></span>
+            <div class="scrap-photo"><img src="assets/v2/coffee_gold200.jpg" alt="窗光手捧热咖啡" loading="lazy" /></div>
+            <figcaption>
+              <span class="hand-script">Warm Coffee by Window</span>
+              <span class="scrap-stock">Gold 200</span>
+            </figcaption>
+          </figure>
+
+          <figure class="scrap-item rot-n2" data-lightbox="assets/v2/ocean_duo_portra400.jpg" data-caption="黄昏海边好友闲谈 · Kodak Portra 400">
+            <span class="washi-tape tape-cream" aria-hidden="true"></span>
+            <div class="scrap-photo"><img src="assets/v2/ocean_duo_portra400.jpg" alt="黄昏海边好友背影" loading="lazy" /></div>
+            <figcaption>
+              <span class="hand-script">Dusk by the Sea</span>
+              <span class="scrap-stock">Portra 400</span>
+            </figcaption>
+          </figure>
+
+          <figure class="scrap-item rot-p3" data-lightbox="assets/v2/overpass_gold200.jpg" data-caption="日落桥下牵手漫步 · Kodak Gold 200">
+            <span class="washi-tape tape-kraft" aria-hidden="true"></span>
+            <div class="scrap-photo"><img src="assets/v2/overpass_gold200.jpg" alt="日落桥下牵手漫步" loading="lazy" /></div>
+            <figcaption>
+              <span class="hand-script">Sunset Underpass Walk</span>
+              <span class="scrap-stock">Gold 200</span>
+            </figcaption>
+          </figure>
+
+          <figure class="scrap-item rot-n1" data-lightbox="assets/v2/village_pro400h.jpg" data-caption="海岸石屋晴朗午后 · Fujifilm Pro 400H">
+            <span class="washi-tape tape-stripe" aria-hidden="true"></span>
+            <div class="scrap-photo"><img src="assets/v2/village_pro400h.jpg" alt="海岸石屋晴海" loading="lazy" /></div>
+            <figcaption>
+              <span class="hand-script">Coastal Stone Village</span>
+              <span class="scrap-stock">Pro 400H</span>
+            </figcaption>
+          </figure>
+
+          <figure class="scrap-item rot-p2" data-lightbox="assets/v2/sand_portra400.jpg" data-caption="夏日彩伞沙滩假期 · Kodak Portra 400">
+            <span class="washi-tape tape-kraft" aria-hidden="true"></span>
+            <div class="scrap-photo"><img src="assets/v2/sand_portra400.jpg" alt="夏日彩伞沙滩" loading="lazy" /></div>
+            <figcaption>
+              <span class="hand-script">Striped Beach Umbrella</span>
+              <span class="scrap-stock">Portra 400</span>
+            </figcaption>
+          </figure>
+        </div>
+      </div>
+
+      <!-- 滚轮驱动的 35mm 实体胶片齿孔长条 -->
+      <div class="filmstrip-viewport" id="reelSection">
+        <div class="filmstrip-hint wrap">
+          <span class="mono-meta light">SCROLL TO ADVANCE 35MM FILM STRIP →</span>
+          <span class="hand-script light">向下滚动，像在灯箱上拉过整条 35mm 胶片</span>
+        </div>
+
+        <div class="filmstrip-rail" id="reelTrack">
+          <div class="strip-frame" data-lightbox="assets/v2/tokyo_gold200.jpg" data-caption="东京晴空远眺 · Kodak Gold 200">
+            <div class="strip-code"><span>KODAK GOLD 200</span><span>01A</span></div>
+            <img src="assets/v2/tokyo_gold200.jpg" alt="东京晴空远眺" loading="lazy" />
+            <div class="strip-code bottom"><span>TOKYO SUNLIGHT</span><span>▶ 01</span></div>
+          </div>
+          <div class="strip-frame" data-lightbox="assets/v2/kyoto_pro400h.jpg" data-caption="京都朱红古塔 · Fujifilm Pro 400H">
+            <div class="strip-code"><span>FUJI PRO 400H</span><span>02A</span></div>
+            <img src="assets/v2/kyoto_pro400h.jpg" alt="京都古塔" loading="lazy" />
+            <div class="strip-code bottom"><span>KYOTO PAGODA</span><span>▶ 02</span></div>
+          </div>
+          <div class="strip-frame" data-lightbox="assets/v2/bridge_portra400.jpg" data-caption="古桥四人同行 · Kodak Portra 400">
+            <div class="strip-code"><span>KODAK PORTRA 400</span><span>03A</span></div>
+            <img src="assets/v2/bridge_portra400.jpg" alt="古桥合影" loading="lazy" />
+            <div class="strip-code bottom"><span>FRIENDS ON BRIDGE</span><span>▶ 03</span></div>
+          </div>
+          <div class="strip-frame" data-lightbox="assets/v2/coast_portra400.jpg" data-caption="海边晴日微风 · Kodak Portra 400">
+            <div class="strip-code"><span>KODAK PORTRA 400</span><span>04A</span></div>
+            <img src="assets/v2/coast_portra400.jpg" alt="海边晴日人像" loading="lazy" />
+            <div class="strip-code bottom"><span>COASTAL BREEZE</span><span>▶ 04</span></div>
+          </div>
+          <div class="strip-frame" data-lightbox="assets/v2/canyon_velvia100.jpg" data-caption="红岩公路独行 · Fujifilm Velvia 100">
+            <div class="strip-code"><span>FUJI VELVIA 100</span><span>05A</span></div>
+            <img src="assets/v2/canyon_velvia100.jpg" alt="红岩公路独行" loading="lazy" />
+            <div class="strip-code bottom"><span>RED ROCK HIGHWAY</span><span>▶ 05</span></div>
+          </div>
+          <div class="strip-frame" data-lightbox="assets/v2/fjord_velvia100.jpg" data-caption="晨雾海湾山峦 · Fujifilm Velvia 100">
+            <div class="strip-code"><span>FUJI VELVIA 100</span><span>06A</span></div>
+            <img src="assets/v2/fjord_velvia100.jpg" alt="晨雾海湾山峦" loading="lazy" />
+            <div class="strip-code bottom"><span>MISTY FJORD</span><span>▶ 06</span></div>
+          </div>
+          <div class="strip-frame" data-lightbox="assets/v2/umbrella_portra400.jpg" data-caption="海边橙伞午后 · Kodak Portra 400">
+            <div class="strip-code"><span>KODAK PORTRA 400</span><span>07A</span></div>
+            <img src="assets/v2/umbrella_portra400.jpg" alt="海边橙伞" loading="lazy" />
+            <div class="strip-code bottom"><span>ORANGE UMBRELLA</span><span>▶ 07</span></div>
+          </div>
+          <div class="strip-frame" data-lightbox="assets/v2/overpass_gold200.jpg" data-caption="日落桥下漫步 · Kodak Gold 200">
+            <div class="strip-code"><span>KODAK GOLD 200</span><span>08A</span></div>
+            <img src="assets/v2/overpass_gold200.jpg" alt="日落桥下" loading="lazy" />
+            <div class="strip-code bottom"><span>GOLDEN UNDERPASS</span><span>▶ 08</span></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================
+         4. 拟物暗房「在线试玩台」：8 张情绪旅拍 + 换胶片 + 相框内自由拖拽平移缩放
+         =================================================================== -->
+    <section class="section-paper" id="studio">
+      <div class="wrap">
+        <p class="section-kicker">INTERACTIVE DARKROOM · 亲手试一卷</p>
+        <h2 class="section-heading">选图、换胶片、套拍立得边框，<br />框内自由拖拽构图绝不裁人</h2>
+        <p class="section-lead">
+          完全复刻 App 里的真实暗房体验：挑选 8 组情绪旅拍（或导入你自己的本地照片），换一卷胶片或老 CCD，套上真实拍立得 600 或 35mm 胶片边框；<strong>直接按住相框里的照片就能上下左右拖动平移、缩放构图</strong>，把人物稳稳留在画面重心。
+        </p>
+
+        <div class="studio-desk">
+          <!-- 左侧：拟物暗房灯箱画布 -->
+          <div class="studio-stage">
+            <div class="stage-canvas-box">
+              <div class="stage-drag-pill" id="stageDragHint">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="5 9 2 12 5 15"/><polyline points="9 5 12 2 15 5"/><polyline points="15 19 12 22 9 19"/><polyline points="19 9 22 12 19 15"/><line x1="2" y1="12" x2="22" y2="12"/><line x1="12" y1="2" x2="12" y2="22"/></svg>
+                <span>按住相框内照片可拖动构图 · 滚轮可缩放</span>
+              </div>
+
+              <div class="stage-frame-wrap has-frame" id="stageFrameWrap">
+                <div class="stage-photo-window" id="stagePhotoWindow" style="left:6.48%;top:5.21%;width:87.04%;height:69.27%;">
+                  <img id="stagePhotoImg" src="assets/v2/umbrella_portra400.jpg" alt="在线暗房实时成品预览" draggable="false" />
+                  <div class="stage-grain-overlay" id="stageGrainOverlay" aria-hidden="true"></div>
+                </div>
+                <img class="stage-frame-png" id="stageFramePng" src="assets/v2/frames/polaroid_600.png" alt="" draggable="false" />
+              </div>
+              <div class="stage-shutter" id="stageShutter" aria-hidden="true"></div>
+            </div>
+
+            <div class="stage-toolbar">
+              <div class="stage-recipe-readout" id="stageRecipeReadout">
+                <strong>Kodak Portra 400</strong> · 拍立得 600 · 海边橙伞
+              </div>
+              <div class="stage-actions">
+                <button type="button" class="btn-hardware" id="resetPanBtn">复位构图</button>
+                <button type="button" class="btn-hardware" id="holdCompareBtn">按住看原片</button>
+                <button type="button" class="btn-hardware primary" id="savePrintBtn">保存试玩成片</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- 右侧：拟物金属暗房操控盘 -->
+          <div class="studio-controls">
+            <div class="ctrl-group">
+              <div class="ctrl-head">
+                <h3 class="ctrl-title">① 选一张旅拍照片（8 组实拍）</h3>
+                <span class="ctrl-hint">真实引擎直出</span>
+              </div>
+              <div class="photo-picker">
+                <button type="button" class="photo-pick-btn active" data-scene="umbrella" title="海边橙伞"><img src="assets/v2/umbrella_orig.jpg" alt="海边橙伞" /></button>
+                <button type="button" class="photo-pick-btn" data-scene="coffee" title="窗光咖啡"><img src="assets/v2/coffee_orig.jpg" alt="窗光咖啡" /></button>
+                <button type="button" class="photo-pick-btn" data-scene="ocean_duo" title="海边好友"><img src="assets/v2/ocean_duo_orig.jpg" alt="海边好友" /></button>
+                <button type="button" class="photo-pick-btn" data-scene="kyoto" title="京都古塔"><img src="assets/v2/kyoto_orig.jpg" alt="京都古塔" /></button>
+                <button type="button" class="photo-pick-btn" data-scene="tokyo" title="晴空东京"><img src="assets/v2/tokyo_orig.jpg" alt="晴空东京" /></button>
+                <button type="button" class="photo-pick-btn" data-scene="bridge" title="古桥合影"><img src="assets/v2/bridge_orig.jpg" alt="古桥合影" /></button>
+                <button type="button" class="photo-pick-btn" data-scene="coast" title="海边晴日"><img src="assets/v2/coast_orig.jpg" alt="海边晴日" /></button>
+                <button type="button" class="photo-pick-btn" data-scene="canyon" title="公路独行"><img src="assets/v2/canyon_orig.jpg" alt="公路独行" /></button>
+              </div>
+              <label class="upload-own-label">
+                <input type="file" id="ownPhotoInput" accept="image/*" hidden />
+                <span>＋ 导入你自己的照片现场试调（仅在本地浏览器处理）</span>
+              </label>
+            </div>
+
+            <div class="ctrl-group">
+              <div class="ctrl-head">
+                <h3 class="ctrl-title">② 换一卷胶片或老 CCD</h3>
+                <div class="mini-tabs" role="tablist">
+                  <button type="button" class="mini-tab active" data-stock-group="FILM">32 款胶片</button>
+                  <button type="button" class="mini-tab" data-stock-group="CCD">经典 CCD</button>
+                </div>
+              </div>
+              <div class="stock-grid" id="stockGrid"></div>
+            </div>
+
+            <div class="ctrl-group">
+              <div class="ctrl-head">
+                <h3 class="ctrl-title">③ 套上真实拍立得与胶片边框</h3>
+                <span class="ctrl-hint">App 同款真实相纸</span>
+              </div>
+              <div class="frame-grid">
+                <button type="button" class="frame-btn active" data-frame-pick="polaroid_600">拍立得 600</button>
+                <button type="button" class="frame-btn" data-frame-pick="instax_mini">Instax 拍立得</button>
+                <button type="button" class="frame-btn" data-frame-pick="film_35mm">35mm 胶片齿孔</button>
+                <button type="button" class="frame-btn" data-frame-pick="slide_mount">35mm 幻灯片</button>
+                <button type="button" class="frame-btn" data-frame-pick="albumen_card">复古名片相纸</button>
+                <button type="button" class="frame-btn" data-frame-pick="none">无边框原画</button>
+              </div>
+            </div>
+
+            <div class="ctrl-group">
+              <div class="ctrl-head">
+                <h3 class="ctrl-title">④ 框内缩放、曝光与银盐颗粒</h3>
+                <span class="ctrl-hint">拖动实时生效</span>
+              </div>
+              <div class="slider-row">
+                <label for="zoomSlider">框内缩放</label>
+                <input id="zoomSlider" type="range" min="100" max="220" value="100" />
+                <span class="slider-val" id="zoomVal">100%</span>
+              </div>
+              <div class="slider-row">
+                <label for="expSlider">曝光补偿</label>
+                <input id="expSlider" type="range" min="-30" max="30" value="0" />
+                <span class="slider-val" id="expVal">0.0 EV</span>
+              </div>
+              <div class="slider-row">
+                <label for="grainSlider">银盐颗粒</label>
+                <input id="grainSlider" type="range" min="0" max="100" value="30" />
+                <span class="slider-val" id="grainVal">30%</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================
+         5. 32 款实体胶片暗盒陈列柜 + 10 款暗房印相相纸 + 11 款老 CCD
+         =================================================================== -->
+    <section class="section-linen" id="canisters">
+      <div class="wrap">
+        <p class="section-kicker">FILM STOCKS &amp; PAPERS · 暗房介质库</p>
+        <h2 class="section-heading">32 款实体胶片暗盒、10 款暗房相纸与 11 款老 CCD</h2>
+        <p class="section-lead">
+          完整覆盖负片（17）、电影卷（5）、反转片（5）、黑白（5）四大介质，支持场景标签筛选、样图对比矩阵，并兼容导入外部 <code>.cube</code> 3D LUT（2–65 网格）。
+        </p>
+
+        <div class="canister-shelf">
+          <div class="canister-card"><img src="assets/v2/canisters/sf_portra400.webp" alt="Kodak Portra 400 暗盒" loading="lazy" /><strong>Portra 400</strong><span>温润人像负片</span></div>
+          <div class="canister-card"><img src="assets/v2/canisters/sf_gold200.webp" alt="Kodak Gold 200 暗盒" loading="lazy" /><strong>Gold 200</strong><span>暖金日常负片</span></div>
+          <div class="canister-card"><img src="assets/v2/canisters/sf_pro400h.webp" alt="Fujifilm Pro 400H 暗盒" loading="lazy" /><strong>Pro 400H</strong><span>通透日系空气感</span></div>
+          <div class="canister-card"><img src="assets/v2/canisters/cinestill800t.webp" alt="CineStill 800T 暗盒" loading="lazy" /><strong>CineStill 800T</strong><span>夜景高光红晕</span></div>
+          <div class="canister-card"><img src="assets/v2/canisters/vision3_500t.webp" alt="Kodak Vision3 500T 暗盒" loading="lazy" /><strong>Vision3 500T</strong><span>院线电影底片</span></div>
+          <div class="canister-card"><img src="assets/v2/canisters/sf_velvia100.webp" alt="Fujifilm Velvia 100 暗盒" loading="lazy" /><strong>Velvia 100</strong><span>浓郁风光反转片</span></div>
+          <div class="canister-card"><img src="assets/v2/canisters/sf_ektar100.webp" alt="Kodak Ektar 100 暗盒" loading="lazy" /><strong>Ektar 100</strong><span>极细颗粒高饱和</span></div>
+          <div class="canister-card"><img src="assets/v2/canisters/sf_kodachrome64.webp" alt="Kodachrome 64 暗盒" loading="lazy" /><strong>Kodachrome 64</strong><span>国家地理经典</span></div>
+          <div class="canister-card"><img src="assets/v2/canisters/classic_neg.webp" alt="Classic Neg 暗盒" loading="lazy" /><strong>Classic Neg</strong><span>复古街头负片</span></div>
+          <div class="canister-card"><img src="assets/v2/canisters/trix400.webp" alt="Kodak Tri-X 400 暗盒" loading="lazy" /><strong>Tri-X 400</strong><span>经典纪实黑白</span></div>
+          <div class="canister-card"><img src="assets/v2/canisters/hp5.webp" alt="Ilford HP5 Plus 暗盒" loading="lazy" /><strong>HP5 Plus</strong><span>宽容度黑白负片</span></div>
+          <div class="canister-card"><img src="assets/v2/canisters/custom_cube.webp" alt="自定义 3D LUT 暗盒" loading="lazy" /><strong>自定义 .cube</strong><span>支持外部 3D LUT</span></div>
+        </div>
+
+        <!-- 暗房印相相纸实时对比台 -->
+        <div class="paper-lab">
+          <div class="paper-preview-mat">
+            <img id="paperPreviewImg" src="assets/v2/shore_paper_std.jpg" alt="冬日海岸木屋底片在不同暗房印相相纸下的效果对比" loading="lazy" />
+          </div>
+          <div class="paper-controls">
+            <span class="hand-script accent">Darkroom Print Papers</span>
+            <h3>同一卷底片，换一张暗房印相相纸</h3>
+            <p>内置「标准扫描」与 9 款经典暗房相纸。固定同一张冬日海岸 Portra 400 底片，点击下方切换相纸，实时观察雾面黑位、影院反差与纸基暖调变化。</p>
+            <div class="paper-list">
+              <button type="button" class="paper-btn active" data-paper-src="assets/v2/shore_paper_std.jpg">
+                <strong>标准扫描 (Standard)</strong>
+                <span>底片直扫，忠实保留原卷色阶与自然反差</span>
+              </button>
+              <button type="button" class="paper-btn" data-paper-src="assets/v2/shore_paper_matte.jpg">
+                <strong>Fuji Deep Matte（天鹅绒哑光）</strong>
+                <span>高级雾面低反差，柔和微抬黑位，氛围感更安静</span>
+              </button>
+              <button type="button" class="paper-btn" data-paper-src="assets/v2/shore_paper_2393.jpg">
+                <strong>Kodak Vision 2393（影院印片）</strong>
+                <span>高反差影院发行拷贝，扎实黑位与浓郁电影张力</span>
+              </button>
+              <button type="button" class="paper-btn" data-paper-src="assets/v2/shore_paper_warm.jpg">
+                <strong>Ilford Warmtone FB（巴里塔暖纸）</strong>
+                <span>手工暗房重磅暖调钡地纸，高光带自然纸基米暖</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 11 款经典老 CCD 补充条 -->
+        <div class="ccd-strip">
+          <div>
+            <strong>另内置 11 款经典老 CCD 机型色彩曲线</strong>
+            <span>想换换口味时，可在胶片栏一键切到 CCD 分组，让任意相机互换经典机内发色</span>
+          </div>
+          <div class="ccd-pills">
+            <span class="ccd-pill">松下 LX3</span>
+            <span class="ccd-pill">佳能 IXUS 70</span>
+            <span class="ccd-pill">佳能 G9</span>
+            <span class="ccd-pill">索尼 T70</span>
+            <span class="ccd-pill">富士 F30</span>
+            <span class="ccd-pill">理光 GRD</span>
+            <span class="ccd-pill">柯达 V570</span>
+            <span class="ccd-pill">尼康 S500</span>
+            <span class="ccd-pill">奥林巴斯 μ700</span>
+            <span class="ccd-pill">卡西欧 Z750</span>
+            <span class="ccd-pill">Leica M9</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================
+         6. 交互式图解暗房：一张原片，如何一步步变成胶片成品？（5 步看懂显影逻辑）
+         =================================================================== -->
+    <section class="section-paper" id="pipeline">
+      <div class="wrap">
+        <p class="section-kicker">LINEAR DARKROOM · 一步一步看懂显影逻辑</p>
+        <h2 class="section-heading">一张普通原片，在暗房里如何长出胶片感？</h2>
+        <p class="section-lead">
+          不用死记枯燥的参数表。直接点击右侧任意步骤（或点「自动播放」），亲眼看同一张窗光咖啡原片在线性空间里一步步完成光影找回、去彩噪、套胶片到叠加红晕颗粒；双端支持 30 步撤销重做与双击复位。
+        </p>
+
+        <div class="pipe-workbench" id="pipeWorkbench">
+          <!-- 左侧：实时暗房阶梯对比画幅 -->
+          <div class="pipe-stage-card">
+            <div class="pipe-stage-top">
+              <span class="pipe-stage-badge" id="pipeStageBadge">STEP 04 / 05 · 胶片与相纸显影</span>
+              <button type="button" class="btn-hardware" id="pipeAutoBtn">▶ 自动演示 5 步过程</button>
+            </div>
+
+            <div class="pipe-photo-mat">
+              <img id="pipeStageImg" src="assets/v2/pipeline/step4_film.jpg" alt="暗房 5 步显影实时阶梯对比图" loading="lazy" />
+            </div>
+
+            <!-- 当前步骤对应生效的真实暗房参数仪表 -->
+            <div class="pipe-meters" id="pipeMeters"></div>
+          </div>
+
+          <!-- 右侧：5 步直白工艺清单（点哪步看哪步的效果与对应调节分组） -->
+          <div class="pipe-steps-list" id="pipeStepsList" role="tablist" aria-label="暗房 5 步显影流程">
+            <button type="button" class="pipe-step-row" data-pipe-step="0">
+              <span class="psr-num">01</span>
+              <div class="psr-body">
+                <strong>读出 16-bit 线性原片</strong>
+                <p>LibRaw 0.22.3 直解各品牌专有 RAW，跳过手机锐化涂抹，保留完整高光与暗部宽容度。</p>
+                <div class="psr-chips"><span>.RW2 / .ARW / .CR2 / .NEF</span><span>原卡只读</span></div>
+              </div>
+            </button>
+
+            <button type="button" class="pipe-step-row" data-pipe-step="1">
+              <span class="psr-num">02</span>
+              <div class="psr-body">
+                <strong>先拉回光影与白平衡（影调 + 色彩分组）</strong>
+                <p>在进胶片曲线前在线性空间校正曝光、拉回窗外高光与提亮暗部，避免高光死白、肤色发灰。</p>
+                <div class="psr-chips"><span>曝光 EV (-4..+4)</span><span>高光 / 阴影</span><span>色温 / 色调</span><span>自然饱和度</span></div>
+              </div>
+            </button>
+
+            <button type="button" class="pipe-step-row" data-pipe-step="2">
+              <span class="psr-num">03</span>
+              <div class="psr-body">
+                <strong>只去紫绿彩噪、留住颗粒（质感与去彩噪分组）</strong>
+                <p>CIELAB 多尺度去彩噪只清色度杂斑，完整保留 98.2% 明暗微粒，同时补回老镜头自然锐度。</p>
+                <div class="psr-chips"><span>CIELAB 去彩噪</span><span>清晰度</span><span>褪色抬黑</span><span>自然锐化</span></div>
+              </div>
+            </button>
+
+            <button type="button" class="pipe-step-row active" data-pipe-step="3">
+              <span class="psr-num">04</span>
+              <div class="psr-body">
+                <strong>套上 32 款胶片与 10 款暗房相纸</strong>
+                <p>加载物理胶片色彩曲线（如 Kodak Gold 200）叠加暗房印相相纸（如 Vision 2383），立出电影质感。</p>
+                <div class="psr-chips"><span>32 款胶片</span><span>10 款暗房相纸</span><span>11 款老 CCD</span><span>外部 .cube LUT</span></div>
+              </div>
+            </button>
+
+            <button type="button" class="pipe-step-row" data-pipe-step="4">
+              <span class="psr-num">05</span>
+              <div class="psr-body">
+                <strong>叠加红晕、柔光与银盐颗粒（光学暗房分组）</strong>
+                <p>在窗光等强高光边缘生成胶片片基反光红晕与黑柔光晕，再覆上强度/大小可分的银盐颗粒、暗角与复古日期印。</p>
+                <div class="psr-chips"><span>高光红晕 Halation</span><span>高光柔光 Bloom</span><span>迫冲 Push</span><span>银盐颗粒 / 日期印</span></div>
+              </div>
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================
+         7. 多人合影精准选脸 + 自然人像液化 + CIELAB 去彩噪
+         =================================================================== -->
+    <section class="section-linen" id="portrait">
+      <div class="wrap">
+        <p class="section-kicker">PORTRAIT &amp; DENOISE · 人像与老机画质</p>
+        <h2 class="section-heading">多人合影精准选脸、自然液化与保留颗粒去彩噪</h2>
+        <p class="section-lead">
+          基于本地 YuNet + MediaPipe 两阶段人脸定位，准确框出合影里的每一位同行者；在线性空间里柔和微调并锁死五官，绝不拉弯身后风景。点击照片上任意人像框即可切换「微调 / 跳过」。
+        </p>
+
+        <div class="portrait-layout">
+          <div class="face-stage">
+            <img src="assets/v2/bridge_portra400.jpg" alt="古桥四人旅拍合影人脸精确定位演示" loading="lazy" />
+            <button type="button" class="face-pin" data-face-pin="0" style="left:35.9%;top:44.6%;" aria-label="切换人像 1"><span class="face-pin-badge">人像 1 · 微调</span></button>
+            <button type="button" class="face-pin skipped" data-face-pin="1" style="left:43.2%;top:42.0%;" aria-label="切换人像 2"><span class="face-pin-badge">人像 2 · 跳过</span></button>
+            <button type="button" class="face-pin" data-face-pin="2" style="left:51.4%;top:46.1%;" aria-label="切换人像 3"><span class="face-pin-badge">人像 3 · 微调</span></button>
+            <button type="button" class="face-pin" data-face-pin="3" style="left:59.6%;top:44.6%;" aria-label="切换人像 4"><span class="face-pin-badge">人像 4 · 微调</span></button>
+          </div>
+
+          <div class="face-panel">
+            <p id="faceSummary" class="face-summary">当前检出 4 张真实人脸，已选中 3 位进行自然人像微调</p>
+            <p class="face-note">
+              最多同时定位 16 张人脸；瘦脸与收下颌严格沿人脸中轴水平内收、不歪嘴、不扯尖下巴，背景外缘畸变为零。
+            </p>
+            <div class="face-checklist">
+              <div class="face-row active" data-face-row="0" role="button" tabindex="0"><span>同行人 #1（左一）</span><span class="face-status">已选中微调</span></div>
+              <div class="face-row skipped" data-face-row="1" role="button" tabindex="0"><span>同行人 #2（左二）</span><span class="face-status">保持原样</span></div>
+              <div class="face-row active" data-face-row="2" role="button" tabindex="0"><span>同行人 #3（右二）</span><span class="face-status">已选中微调</span></div>
+              <div class="face-row active" data-face-row="3" role="button" tabindex="0"><span>同行人 #4（右一）</span><span class="face-status">已选中微调</span></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="portrait-sub-grid">
+          <div class="paper-card">
+            <h4>手动推拉液化 &amp; 可视化收腰</h4>
+            <p>双端内置 C² 连续柔边推拉笔刷（默认 12% 柔边、最多 64 笔独立可撤销），直接在照片上手指/鼠标推手臂、肩线与裙摆，并配可视化收腰靶心锚点。</p>
+          </div>
+          <div class="paper-card">
+            <h4>OpenCV 双边磨皮 · 自动避眼</h4>
+            <p>专门针对真实皮肤纹理优化，柔和过渡瑕疵同时自动避开眼带、睫毛与发丝，绝不磨成塑料假面。</p>
+          </div>
+          <div class="paper-card">
+            <h4>CIELAB 多尺度去彩噪（保留 98.2% 颗粒）</h4>
+            <p>只滤色度通道（a/b）里的暗部紫绿杂色斑，亮度通道（L）完全不动，把老 CCD 高感脏噪转化为耐看的黑白银盐微粒。</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================
+         8. 双端深度工作流 + 视频动态颗粒 / 跨端口令 / 无损导出 / AI MCP
+         =================================================================== -->
+    <section class="section-paper" id="dual">
+      <div class="wrap">
+        <p class="section-kicker">DUAL WORKFLOW · 手机与电脑无缝接力</p>
+        <h2 class="section-heading">手机随身初筛 + 电脑批量精修，<br />连视频与 AI 自动化一起搞定</h2>
+        <p class="section-lead">不管是在高铁上插读卡器挑片发朋友圈，还是回家在电脑大屏批量处理几百张旅拍 RAW，两套界面都针对各自设备做了深度打磨。</p>
+
+        <div class="dual-grid">
+          <div class="platform-card">
+            <span class="platform-tag">ANDROID · 随身暗房</span>
+            <h3>插上读卡器，路上就能直接出片</h3>
+            <ul class="feat-ul">
+              <li><strong>读卡器直连秒看 RAW</strong>：LibRaw 0.22.3 兼容 <code>.RW2 / .ARW / .CR2 / .CR3 / .NEF / .RAF / .ORF / .DNG</code>，64 KB 头部秒抽内嵌缩略图告别转圈。</li>
+              <li><strong>三段式极速开图</strong>：先顶缩略图 → 秒读高清内嵌预览立刻调色 → 后台静默升级 16-bit 全尺寸 RAW。</li>
+              <li><strong>单手高效初筛</strong>：支持 1–4 星评级、待删分组、<strong>音量键切图</strong>与<strong>打星自动翻页</strong>，单张独立记忆参数。</li>
+              <li><strong>安全多选批处理</strong>：批量打星、批量套配方、批量导出，支持 RAW+JPG 联动二次确认清理废片。</li>
+            </ul>
+          </div>
+
+          <div class="platform-card">
+            <span class="platform-tag">WINDOWS · 桌面工作台</span>
+            <h3>专业三栏暗房与完整 Lightroom 快捷键</h3>
+            <ul class="feat-ul">
+              <li><strong>拖拽即开</strong>：直接把文件夹、SD 卡目录、老 CCD 视频或 <code>.cube</code> LUT 拖进窗口即可开始调色。</li>
+              <li><strong>按星级自动分目录导出</strong>：保留每张图各自调好的参数，也可一键统一套用同一款胶片配方。</li>
+              <li><strong>跨格式全兼容</strong>：除主流 RAW 外，支持 JPG / PNG / WebP / TIFF / BMP 以及 HEIC / AVIF。</li>
+            </ul>
+            <div class="kbd-strip" aria-label="Windows 桌面端常用快捷键">
+              <span class="kbd-chip">Space 按住对比</span>
+              <span class="kbd-chip">\ 切换对比</span>
+              <span class="kbd-chip">1–4 打星</span>
+              <span class="kbd-chip">X 排除待删</span>
+              <span class="kbd-chip">[ ] 切卷</span>
+              <span class="kbd-chip">Ctrl+C/V 复制参数</span>
+              <span class="kbd-chip">Ctrl+E 批量导出</span>
+              <span class="kbd-chip">Tab 沉浸预览</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 4 大进阶能力 Bento 纸卡 -->
+        <div class="bento-grid">
+          <article class="paper-card bento-span-7">
+            <span class="mini-kicker">VIDEO DARKROOM</span>
+            <h3>双端视频暗房：按帧流动的动态银盐颗粒</h3>
+            <p>
+              Windows 桌面端基于 <strong>FFmpeg + 流式 C++ 显影内核</strong>，直接支持老 CCD 录制的 <code>.MOV / .AVI / .MTS</code> 与手机 MP4，按帧号生成真正流动的动态银盐颗粒（拒绝贴纸式静态脏点），支持首尾裁切与 24fps 电影感；Android 端基于官方 <strong>Jetpack Media3 GPU 硬件管线</strong>，导出省电流畅。
+            </p>
+          </article>
+
+          <article class="paper-card bento-span-5">
+            <span class="mini-kicker">LOSSLESS &amp; EXIF</span>
+            <h3>无损 PNG &amp; 原生 EXIF JPEG</h3>
+            <p>
+              双端一键切换导出格式：输出纯净 <strong>24-bit 无损 PNG</strong> 归档，或完整保留原相机型号、光圈与快门 EXIF 的高画质 JPEG（可单独开关去定位隐私）。
+            </p>
+          </article>
+
+          <article class="paper-card bento-span-6">
+            <span class="mini-kicker">CROSS-DEVICE RECIPE</span>
+            <h3>一条口令，微信双端互传胶片配方</h3>
+            <p>在手机上调出一套绝美参数，一键生成单行分享口令发到电脑，两端 100% 复现完全一致的显影效果。</p>
+            <div class="recipe-copy-bar">
+              <span>CCDFILM1:eJyrVkrLzMnJzEsx1lEqLkksKklVslIKSk3OL8hJVQIAf5kJAQ==</span>
+              <button type="button" class="btn-hardware" id="copyTokenBtn">复制口令</button>
+            </div>
+          </article>
+
+          <article class="paper-card bento-span-6">
+            <span class="mini-kicker">AI MCP SERVER</span>
+            <h3>内置 AI MCP 服务：让 AI 助手帮你看图批量调色</h3>
+            <p>
+              Windows 桌面端内置标准 <strong>MCP Server</strong>（基于 MCP Kotlin SDK）。接上你的 AI 助手后，AI 可以直接看懂文件夹里的每一张旅拍、推荐最搭的胶片配方并一键批量渲染出片。
+            </p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================
+         9. 深酒红复古冲印机质感下载区 & 常见实用问答
+         =================================================================== -->
+    <section class="section-burgundy download-band" id="download">
+      <div class="wrap">
+        <p class="section-kicker light">FREE &amp; OPEN SOURCE · 免费下载</p>
+        <h2 class="section-heading light">现在就让抽屉里的老相机重新开工</h2>
+        <p class="section-lead light">开源免费、无账号登录、无内购订阅、无任何云端上传，Android 与 Windows 双端互通。</p>
+
+        <div class="dl-split">
+          <div class="dl-card">
+            <div>
+              <span class="dl-badge">ANDROID 8.0+</span>
+              <h3>Android 手机端</h3>
+              <p>随身离线暗房，内置 LibRaw 0.22.3 读卡器直连、32 款胶片、10 款暗房相纸、11 款经典 CCD、真实拍立得/35mm 边框、自然人像微调与 Media3 视频暗房。</p>
+            </div>
+            <div>
+              <a id="cardAndroidDl" class="btn-shutter full" href="#" data-dl>
+                <span class="shutter-ring" aria-hidden="true"></span>
+                <span>下载 CCD-Film-Android.apk (153 MB)</span>
+              </a>
+              <p class="dl-footnote">arm64-v8a / armeabi-v7a / x86_64 全架构一体包</p>
+            </div>
+          </div>
+
+          <div class="dl-card">
+            <div>
+              <span class="dl-badge">WINDOWS 10 / 11 X64</span>
+              <h3>Windows 桌面工作台</h3>
+              <p>三栏专业暗房，支持拖拽文件夹批量初筛、Lightroom 快捷键、FFmpeg 时序动态颗粒视频显影、无损 PNG / EXIF 导出与内置 AI MCP 服务。</p>
+            </div>
+            <div>
+              <a id="cardWindowsDl" class="btn-paper full" href="#" data-dl>
+                <span>下载 CCD-Film-Windows-x64.zip</span>
+              </a>
+              <p class="dl-footnote">绿色便携免安装 · 解压即用</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="faq-wrap">
+          <div class="faq-item">
+            <button type="button" class="faq-btn" aria-expanded="false">
+              <span>老相机（如松下 LX3、佳能 IXUS）怎么用手机直连读 RAW？</span>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+            </button>
+            <div class="faq-body"><div class="faq-body-inner">
+              部分 2000 年代老机型在 PTP 模式下固件本身不上报 RAW 文件。把相机 USB 菜单切到「大容量存储 / PC 模式」，或者直接拔出 SD 卡插进普通 Type-C 读卡器连手机，就能秒开全尺寸 RAW，且对原卡全程只读不写入。
+            </div></div>
+          </div>
+
+          <div class="faq-item">
+            <button type="button" class="faq-btn" aria-expanded="false">
+              <span>普通手机拍的 JPG 照片也能直接套胶片和拍立得边框吗？</span>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+            </button>
+            <div class="faq-body"><div class="faq-body-inner">
+              完全可以。无论是老 CCD、微单单反的专有 RAW，还是手机直出的 JPG / PNG / WebP / HEIC，都能直接进入暗房套用 32 款胶片、10 款暗房相纸、11 款老 CCD 与 13 款拍立得/胶片边框。
+            </div></div>
+          </div>
+
+          <div class="faq-item">
+            <button type="button" class="faq-btn" aria-expanded="false">
+              <span>去彩噪会不会破坏老 CCD 原来好看的颗粒感？</span>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+            </button>
+            <div class="faq-body"><div class="faq-body-inner">
+              不会。算法在 CIELAB 空间只清理色度通道（a/b）里的紫绿杂色，亮度通道（L）完全不动，实测保留 98.2% 的原始明暗细节与颗粒，反而把脏彩噪变成更干净的银盐微粒。
+            </div></div>
+          </div>
+
+          <div class="faq-item">
+            <button type="button" class="faq-btn" aria-expanded="false">
+              <span>照片会上传云端吗？用到了哪些开源项目？</span>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+            </button>
+            <div class="faq-body"><div class="faq-body-inner">
+              100% 本地离线，彻底断网也能用，绝不上传任何照片。项目基于 LibRaw 0.22.3、OpenCV、YuNet、MediaPipe、smol-cube、Jetpack Media3、Apache Commons Imaging、TwelveMonkeys 与 MCP Kotlin SDK 构建。
+            </div></div>
+          </div>
+        </div>
+      </div>
+
+      <footer class="wrap site-footer">
+        <span>CCD-Film · 开源跨端离线胶片暗房</span>
+        <span><a href="https://github.com/21Pdontno/CCD-Film" target="_blank" rel="noopener">GitHub 仓库</a> · 全站 12 组旅拍均由本地 C++17 引擎实时显影直出</span>
+      </footer>
+    </section>
+  </main>
+
+  <!-- 照片灯箱放大层 -->
+  <div class="lightbox" id="lightbox" aria-hidden="true">
+    <button type="button" class="lightbox-close" id="lightboxClose" aria-label="关闭大图">×</button>
+    <figure class="lightbox-figure">
+      <img id="lightboxImg" src="" alt="" />
+      <figcaption id="lightboxCaption"></figcaption>
+    </figure>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/gsap@3.12.7/dist/gsap.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/gsap@3.12.7/dist/ScrollTrigger.min.js" defer></script>
+  <script src="app.js" defer></script>
+</body>
+</html>

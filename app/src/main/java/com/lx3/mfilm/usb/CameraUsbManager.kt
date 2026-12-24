@@ -16,6 +16,8 @@ import android.mtp.MtpDevice
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.provider.DocumentsContract
+import android.provider.DocumentsContract.Document
 import androidx.core.content.ContextCompat
 import androidx.documentfile.provider.DocumentFile
 import androidx.exifinterface.media.ExifInterface
@@ -38,6 +40,10 @@ import me.jahnen.libaums.core.fs.UsbFile
 import me.jahnen.libaums.core.fs.UsbFileInputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.nio.ByteBuffer
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 
 class CameraUsbManager(private val context: Context) {
 
@@ -58,7 +64,7 @@ class CameraUsbManager(private val context: Context) {
             0x177C to "Leica"
         )
         private val RAW_EXTS = ALL_RAW_EXTS
-        private val JPG_EXTS = setOf("jpg", "jpeg")
+        private val JPG_EXTS = com.lx3.mfilm.model.RASTER_EXTS
         private val VIDEO_EXTS = setOf("mov", "mp4", "avi", "mts", "m2ts", "mpg", "mpeg", "wmv", "thm")
 
         fun decodeOrientedSampledBitmap(file: File, maxDim: Int): Bitmap? {
@@ -91,6 +97,8 @@ class CameraUsbManager(private val context: Context) {
                 ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
                 ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.postScale(-1f, 1f)
                 ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.postScale(1f, -1f)
+                ExifInterface.ORIENTATION_TRANSPOSE -> { matrix.postRotate(90f); matrix.postScale(-1f,1f) }
+                ExifInterface.ORIENTATION_TRANSVERSE -> { matrix.postRotate(-90f); matrix.postScale(-1f,1f) }
                 else -> return bmp
             }
             val rotated = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, matrix, true)
@@ -103,6 +111,8 @@ class CameraUsbManager(private val context: Context) {
 
     // libaums & MtpDevice are NOT thread-safe; serialize all USB I/O to prevent bus collisions!
     private val usbIoMutex = Mutex()
+    private val foregroundUsbOps = AtomicInteger(0)
+    private val thumbConcurrency = Semaphore(2)
 
     private val _connectionState = MutableStateFlow<CameraConnectionState>(CameraConnectionState.Disconnected)
     val connectionState: StateFlow<CameraConnectionState> = _connectionState.asStateFlow()
@@ -130,9 +140,10 @@ class CameraUsbManager(private val context: Context) {
     // Optional virtual LX3 SD folder for Android Emulator / offline testing (never overrides real USB)
     private val simFileMap = mutableMapOf<String, File>()
 
-    // SAF (Storage Access Framework) mounted camera USB volume map (100% compatible with HyperOS / Android 14-15!)
+    // SAF (Storage Access Framework) mounted camera USB volume map
     private val safUriMap = mutableMapOf<String, Uri>()
 
+    private val sessionId=java.util.UUID.randomUUID().toString()
     private var activeMtpDevice: MtpDevice? = null
     private var activeMtpConn: UsbDeviceConnection? = null
 
@@ -191,16 +202,15 @@ class CameraUsbManager(private val context: Context) {
     }
 
     fun findCandidateCameraDevice(): UsbDevice? {
-        val list = usbManager.deviceList.values
-        if (list.isEmpty()) return null
-        return list.firstOrNull { it.vendorId in CAMERA_VENDOR_NAMES }
-            ?: list.firstOrNull { dev ->
-                (0 until dev.interfaceCount).any { dev.getInterface(it).interfaceClass == 8 }
-            }
-            ?: list.firstOrNull { dev ->
-                (0 until dev.interfaceCount).any { dev.getInterface(it).interfaceClass == 6 }
-            }
-            ?: list.firstOrNull()
+        return usbManager.deviceList.values.filter { dev ->
+            (0 until dev.interfaceCount).any {
+                dev.getInterface(it).interfaceClass in setOf(6, 8)
+            } || dev.vendorId in CAMERA_VENDOR_NAMES
+        }.maxByOrNull { dev ->
+            val storage = (0 until dev.interfaceCount).any { dev.getInterface(it).interfaceClass == 8 }
+            (if (dev.vendorId == 0x04da) 4 else 0) +
+                (if (storage) 2 else 0) + (if (dev.vendorId in CAMERA_VENDOR_NAMES) 1 else 0)
+        }
     }
 
     fun requestPermissionIfNeeded(device: UsbDevice): Boolean {
@@ -220,10 +230,11 @@ class CameraUsbManager(private val context: Context) {
         return false
     }
 
-    suspend fun connectAndScan(targetDevice: UsbDevice? = null) = withContext(Dispatchers.IO) {
+    suspend fun connectAndScan(targetDevice: UsbDevice? = null, savedTree: Uri? = null) = withContext(Dispatchers.IO) {
         usbIoMutex.withLock {
             val device = targetDevice ?: findCandidateCameraDevice()
             if (device == null) {
+                if (restoreMountedCard(savedTree)) return@withLock
                 // Check if emulator/test virtual LX3 SD mirror exists (app external files dir)
                 val simDcim = findSimLx3DcimDir()
                 if (simDcim != null) {
@@ -252,23 +263,32 @@ class CameraUsbManager(private val context: Context) {
             var lastMscError: String? = null
 
             if (hasMscInterface) {
-                delay(350)
-                for (attempt in 1..3) {
-                    val mscDevices = UsbMassStorageDevice.getMassStorageDevices(context)
+                delay(250)
+                for (attempt in 1..5) {
+                    delay(if (attempt == 1) 180L else 420L)
+                    val mscDevices = try { UsbMassStorageDevice.getMassStorageDevices(context) } catch (e: Exception) {
+                        lastMscError = "枚举存储接口失败：${e.message ?: e.javaClass.simpleName}"
+                        if (attempt < 5) delay(500)
+                        continue
+                    }
                     val matchedMsc = mscDevices.firstOrNull { it.usbDevice.deviceId == device.deviceId }
 
                     if (matchedMsc == null) {
-                        lastMscError = "未匹配到 Mass Storage 接口"
-                        break
+                        lastMscError = "已发现 USB 设备，存储接口未就绪"
+                        if (attempt < 5) delay(500)
+                        continue
                     }
+                    var stage = "存储握手"
                     try {
                         matchedMsc.init()
+                        stage = "读取分区"
                         // Iterate ALL partitions (supports multi-partition & multi-LUN card readers!)
                         val volumes = matchedMsc.partitions.mapNotNull { runCatching { it.fileSystem }.getOrNull() }
                         if (volumes.isEmpty()) error("未检测到可读取分区，请通过系统选择 DCIM 文件夹")
                         val fs = volumes.first()
                         activeMscDevice = matchedMsc
                         activeFileSystem = fs
+                        stage = "扫描 DCIM"
                         val items = volumes.flatMapIndexed { index, volume -> scanMscFileSystem(volume, index) }
                         publish(items)
                         _connectionState.value = CameraConnectionState.ConnectedMsc(
@@ -277,10 +297,11 @@ class CameraUsbManager(private val context: Context) {
                         )
                         return@withLock
                     } catch (e: Exception) {
-                        lastMscError = "${e.javaClass.simpleName}: ${e.message ?: "init failed"}"
+                        lastMscError = "$stage · ${e.javaClass.simpleName}: ${e.message.orEmpty()}"
+                        android.util.Log.w("CameraUsbManager", "MSC attempt $attempt failed at $stage: ${e.message}")
                         runCatching { matchedMsc.close() }
                         closeAll()
-                        if (attempt < 3) delay(500)
+                        if (attempt < 5) delay(500)
                     }
                 }
             }
@@ -311,27 +332,42 @@ class CameraUsbManager(private val context: Context) {
                 }
             }
 
+            // Android may mount the card itself after USB enumeration has completed.
+            if (savedTree != null) for (attempt in 1..3) {
+                if (restoreMountedCard(savedTree)) return@withLock
+                if (attempt < 3) delay(750)
+            }
             // MSC-only device failed all 3 libaums attempts (typically HyperOS/Android 14+ kernel usb-storage took ownership)
             _connectionState.value = CameraConnectionState.Error(
-                "系统已接管相机 U 盘（${lastMscError ?: "SCSI busy"}）。请直接点下方「打开相机 U 盘」选择 LX3 的 DCIM 目录！"
+                "PC 模式读取失败（${lastMscError ?: "无法读取分区"}）。如使用 exFAT 卡，请点「打开目录」选择卡内 DCIM。系统也看不到卡时，请切换相机到 PTP 或使用读卡器。"
             )
         }
     }
 
-    // Channel 3: SAF DocumentTree reader (100% compatible with HyperOS / MIUI / ColorOS / OriginOS / Android 14-15)
+    private fun restoreMountedCard(uri: Uri?): Boolean {
+        if (uri == null || uri.authority != "com.android.externalstorage.documents") return false
+        val id = android.provider.DocumentsContract.getTreeDocumentId(uri)
+        if (!Regex("[0-9a-fA-F]{4}-[0-9a-fA-F]{4}").matches(id.substringBefore(':'))) return false
+        if (context.contentResolver.persistedUriPermissions.none { it.uri == uri && it.isReadPermission }) return false
+        val root = DocumentFile.fromTreeUri(context, uri) ?: return false
+        if (!root.isDirectory || !root.canRead()) return false
+        scanGrantedTree(uri)
+        return _connectionState.value is CameraConnectionState.ConnectedMsc
+    }
+
+    // Channel 3: SAF DocumentTree reader
     suspend fun connectSafTree(treeUri: Uri) = withContext(Dispatchers.IO) {
-        usbIoMutex.withLock {
+        usbIoMutex.withLock { scanGrantedTree(treeUri) }
+    }
+
+    private fun scanGrantedTree(treeUri: Uri) {
             closeAll()
             currentTree = treeUri
             _connectionState.value = CameraConnectionState.Connecting("系统挂载的相机 U 盘")
             try {
                 val root = DocumentFile.fromTreeUri(context, treeUri)
                     ?: throw IllegalStateException("无法打开所选目录")
-                val dcim = root.listFiles().firstOrNull {
-                    it.isDirectory && it.name.equals("DCIM", ignoreCase = true)
-                }
-                val scanRoot = dcim ?: root
-                val items = scanSafDirectory(scanRoot)
+                val items = scanSafDirectory(root)
                 publish(items)
                 _connectionState.value = CameraConnectionState.ConnectedMsc(
                     deviceName = "相机 U 盘 (${root.name ?: "LX3"})",
@@ -342,7 +378,6 @@ class CameraUsbManager(private val context: Context) {
                     "读取相机 U 盘目录失败：${e.message}"
                 )
             }
-        }
     }
 
     private fun scanSafDirectory(rootDir: DocumentFile): List<CameraPhotoItem> {
@@ -357,45 +392,69 @@ class CameraUsbManager(private val context: Context) {
         )
         val grouped = linkedMapOf<String, PairAcc>()
 
-        fun walk(dir: DocumentFile, folderLabel: String) {
-            val children = dir.listFiles()
-            for (child in children) {
-                val name = child.name ?: continue
-                if (name.startsWith(".")) continue
-                if (child.isDirectory) {
-                    walk(child, "$folderLabel/$name")
+        // Query each folder once. DocumentFile calls otherwise make several IPCs per photo.
+        data class Entry(val id: String, val name: String, val directory: Boolean,
+                         val size: Long, val modified: Long)
+        val columns = arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME,
+            Document.COLUMN_MIME_TYPE, Document.COLUMN_SIZE, Document.COLUMN_LAST_MODIFIED)
+        val visited = hashSetOf<String>()
+        fun walk(id: String, folderLabel: String, top: Boolean = false) {
+            if (!visited.add(id)) return
+            val children = DocumentsContract.buildChildDocumentsUriUsingTree(rootDir.uri, id)
+            val entries = ArrayList<Entry>()
+            context.contentResolver.query(children, columns, null, null, null)?.use { cursor ->
+                val col = columns.map { cursor.getColumnIndex(it) }
+                while (cursor.moveToNext()) {
+                    val name = cursor.getString(col[1]) ?: continue
+                    if (name.startsWith(".") || '/' in name) continue
+                    entries += Entry(cursor.getString(col[0]), name,
+                        cursor.getString(col[2]) == Document.MIME_TYPE_DIR,
+                        if (col[3] >= 0) cursor.getLong(col[3]) else 0L,
+                        if (col[4] >= 0) cursor.getLong(col[4]) else 0L)
+                }
+            } ?: error("无法列出目录 $folderLabel")
+            if (top) entries.firstOrNull { it.directory && it.name.equals("DCIM", true) }?.let {
+                walk(it.id, it.name)
+                return
+            }
+            for (child in entries) {
+                val name = child.name
+                if (child.directory) {
+                    walk(child.id, "$folderLabel/$name")
                 } else {
                     val dot = name.lastIndexOf('.')
                     if (dot <= 0) continue
                     val ext = name.substring(dot + 1).lowercase()
                     val base = name.substring(0, dot)
-                    val groupKey = "$folderLabel/${base.uppercase()}"
+                    val groupKey = "$folderLabel/${base.uppercase()}" +
+                        if (ext in RAW_EXTS || ext in setOf("jpg","jpeg")) "" else ".$ext"
                     if (ext !in RAW_EXTS && ext !in JPG_EXTS) continue
 
                     val fullKey = "$folderLabel/$name"
-                    safUriMap[fullKey] = child.uri
-                    scannedFiles[fullKey] = child.length() to child.lastModified()
-                    val acc = grouped.getOrPut(groupKey) { PairAcc(base, folderLabel) }
+                    safUriMap[fullKey] = DocumentsContract.buildDocumentUriUsingTree(rootDir.uri, child.id)
+                    scannedFiles[fullKey] = child.size to child.modified
+                    val duplicate = grouped[groupKey]?.let { if(ext in RAW_EXTS) it.rawPath != null else it.jpgPath != null } == true
+                    val acc = grouped.getOrPut(if(duplicate) "$groupKey/$name" else groupKey) { PairAcc(base, folderLabel) }
                     if (ext in RAW_EXTS) {
                         acc.rawPath = fullKey
-                        acc.sizeBytes = child.length()
+                        acc.sizeBytes = child.size
                     } else {
                         acc.jpgPath = fullKey
-                        if (acc.sizeBytes == 0L) acc.sizeBytes = child.length()
+                        if (acc.sizeBytes == 0L) acc.sizeBytes = child.size
                     }
-                    acc.lastMod = maxOf(acc.lastMod, child.lastModified())
+                    acc.lastMod = maxOf(acc.lastMod, child.modified)
                 }
             }
         }
 
-        walk(rootDir, rootDir.name ?: "DCIM")
+        walk(DocumentsContract.getDocumentId(rootDir.uri), rootDir.name ?: "DCIM", top = true)
 
         return grouped.values
             .filter { acc -> acc.rawPath != null || acc.jpgPath != null }
             .sortedByDescending { it.lastMod }
             .map { acc ->
                 CameraPhotoItem(
-                    id = "saf:${acc.folder}/${acc.baseName}",
+                    id = "saf:${acc.rawPath ?: acc.jpgPath}",
                     baseName = acc.baseName,
                     folderName = acc.folder,
                     sourceType = PhotoSourceType.SAF_TREE,
@@ -441,13 +500,15 @@ class CameraUsbManager(private val context: Context) {
                     if (dot <= 0) continue
                     val ext = name.substring(dot + 1).lowercase()
                     val base = name.substring(0, dot)
-                    val groupKey = "$folderLabel/${base.uppercase()}"
+                    val groupKey = "$folderLabel/${base.uppercase()}" +
+                        if (ext in RAW_EXTS || ext in setOf("jpg","jpeg")) "" else ".$ext"
                     if (ext !in RAW_EXTS && ext !in JPG_EXTS) continue
 
                     val fullKey = "$folderLabel/$name"
                     simFileMap[fullKey] = child
                     scannedFiles[fullKey] = child.length() to child.lastModified()
-                    val acc = grouped.getOrPut(groupKey) { PairAcc(base, folderLabel) }
+                    val duplicate = grouped[groupKey]?.let { if(ext in RAW_EXTS) it.rawPath != null else it.jpgPath != null } == true
+                    val acc = grouped.getOrPut(if(duplicate) "$groupKey/$name" else groupKey) { PairAcc(base, folderLabel) }
                     if (ext in RAW_EXTS) {
                         acc.rawPath = fullKey
                         acc.sizeBytes = child.length()
@@ -466,7 +527,7 @@ class CameraUsbManager(private val context: Context) {
             .sortedByDescending { it.lastMod }
             .map { acc ->
                 CameraPhotoItem(
-                    id = "sim:${acc.folder}/${acc.baseName}",
+                    id = "sim:${acc.rawPath ?: acc.jpgPath}",
                     baseName = acc.baseName,
                     folderName = acc.folder,
                     sourceType = PhotoSourceType.USB_MSC,
@@ -506,14 +567,16 @@ class CameraUsbManager(private val context: Context) {
                     if (dot <= 0) continue
                     val ext = name.substring(dot + 1).lowercase()
                     val base = name.substring(0, dot)
-                    val groupKey = "$folderLabel/${base.uppercase()}"
+                    val groupKey = "$folderLabel/${base.uppercase()}" +
+                        if (ext in RAW_EXTS || ext in setOf("jpg","jpeg")) "" else ".$ext"
                     if (ext !in RAW_EXTS && ext !in JPG_EXTS) continue
 
                     val fullKey = "$folderLabel/$name"
                     mscFileMap[fullKey] = child
                     scannedFiles[fullKey] = child.length to child.lastModified()
 
-                    val acc = grouped.getOrPut(groupKey) { PairAcc(base, folderLabel) }
+                    val duplicate = grouped[groupKey]?.let { if(ext in RAW_EXTS) it.rawPath != null else it.jpgPath != null } == true
+                    val acc = grouped.getOrPut(if(duplicate) "$groupKey/$name" else groupKey) { PairAcc(base, folderLabel) }
                     if (ext in RAW_EXTS) {
                         acc.rawPath = fullKey
                         acc.sizeBytes = child.length
@@ -532,7 +595,7 @@ class CameraUsbManager(private val context: Context) {
             .sortedByDescending { it.lastMod }
             .map { acc ->
                 CameraPhotoItem(
-                    id = "msc:${acc.folder}/${acc.baseName}",
+                    id = "msc:${acc.rawPath ?: acc.jpgPath}",
                     baseName = acc.baseName,
                     folderName = acc.folder,
                     sourceType = PhotoSourceType.USB_MSC,
@@ -549,22 +612,25 @@ class CameraUsbManager(private val context: Context) {
         val storageIds = mtp.storageIds ?: return result
         for (sid in storageIds) {
             val handles = java.util.ArrayDeque<Int>()
-            mtp.getObjectHandles(sid, 0, 0)?.forEach { handles.add(it) }
-            mtp.getObjectHandles(sid, 0, -1)?.forEach { handles.add(it) }
+            fun enqueue(parent:Int) {
+                runCatching { mtp.getObjectHandles(sid,0,parent) }.getOrNull()?.forEach { handles.add(it) }
+            }
+            enqueue(0)
+            enqueue(-1)
             val visited = mutableSetOf<Int>()
             while (handles.isNotEmpty()) {
                 val h = handles.removeFirst()
                 if (!visited.add(h)) continue
-                val info = mtp.getObjectInfo(h) ?: continue
+                val info = runCatching { mtp.getObjectInfo(h) }.getOrNull() ?: continue
                 if (info.format == MtpConstants.FORMAT_ASSOCIATION) {
-                    mtp.getObjectHandles(sid, 0, h)?.forEach { if (it !in visited) handles.add(it) }; continue
+                    enqueue(h); continue
                 }
                 val fmt = info.format
                 val name = info.name ?: continue
                 val lower = name.lowercase()
                 val ext = lower.substringAfterLast('.', "")
-                val isRaw = ext in RAW_EXTS
-                val isImg = fmt == MtpConstants.FORMAT_EXIF_JPEG ||
+                val isRaw = ext in RAW_EXTS || (fmt == 0x3811 && ext !in JPG_EXTS)
+                val isImg = fmt == 0x380D || fmt == 0x380B || fmt == MtpConstants.FORMAT_EXIF_JPEG ||
                     fmt == MtpConstants.FORMAT_JFIF ||
                     ext in JPG_EXTS ||
                     isRaw
@@ -575,7 +641,7 @@ class CameraUsbManager(private val context: Context) {
                     CameraPhotoItem(
                         id = "mtp:$h",
                         baseName = base,
-                        folderName = "PTP",
+                        folderName = "PTP/$sid/${info.parent}",
                         sourceType = PhotoSourceType.USB_MTP,
                         rawPath = if (isRaw) name else null,
                         jpgPath = if (!isRaw) name else null,
@@ -589,122 +655,411 @@ class CameraUsbManager(private val context: Context) {
         return result.sortedByDescending { it.lastModified }
     }
 
-    suspend fun loadThumbnail(item: CameraPhotoItem): Bitmap? = withContext(Dispatchers.IO) {
-        when (item.sourceType) {
-            PhotoSourceType.USB_MSC -> {
-                val jpgKey = item.jpgPath
-                if (jpgKey != null) {
-                    val file = materializeMscOrSimFile(jpgKey)
-                    if (file != null) return@withContext decodeOrientedSampledBitmap(file, 360)
-                }
-                val rawKey = item.rawPath
-                if (rawKey != null) {
-                    val file = materializeMscOrSimFile(rawKey)
-                    if (file != null) {
-                        val thumb = NativeFilmEngine.extractRawThumbnailBitmap(file)
-                        if (thumb != null) return@withContext thumb
+    private fun readLe16(b: ByteArray, off: Int): Int =
+        (b[off].toInt() and 0xFF) or ((b[off + 1].toInt() and 0xFF) shl 8)
+
+    private fun readLe32(b: ByteArray, off: Int): Int =
+        (b[off].toInt() and 0xFF) or
+            ((b[off + 1].toInt() and 0xFF) shl 8) or
+            ((b[off + 2].toInt() and 0xFF) shl 16) or
+            ((b[off + 3].toInt() and 0xFF) shl 24)
+
+    /**
+     * Parses Panasonic RW2 (II 0x0055) IFD0 tag 0x002E (JpgFromRaw) to find the exact
+     * offset & length of the full-resolution embedded preview JPEG (~600-950KB).
+     */
+    private fun parseRw2JpgFromRawRange(header: ByteArray, validLen: Int): Pair<Int, Int>? {
+        if (validLen < 32) return null
+        if (header[0] != 0x49.toByte() || header[1] != 0x49.toByte() || readLe16(header, 2) != 0x0055) return null
+        val ifdOff = readLe32(header, 4)
+        if (ifdOff < 8 || ifdOff + 2 >= validLen) return null
+        val count = readLe16(header, ifdOff)
+        for (i in 0 until count) {
+            val e = ifdOff + 2 + i * 12
+            if (e + 12 > validLen) break
+            val tag = readLe16(header, e)
+            if (tag == 0x002E) {
+                val len = readLe32(header, e + 4)
+                val off = readLe32(header, e + 8)
+                if (off > 0 && len in 4096..4_000_000) return off to len
+            }
+        }
+        return null
+    }
+
+    /**
+     * Fast-path HD embedded preview JPEG reader for RAW files over USB MSC / SAF.
+     * Reads only ~650KB-1MB instead of the entire 12-50MB RAW so the editor opens in <0.5s!
+     */
+    suspend fun extractFastRawPreviewBitmap(item: CameraPhotoItem): Bitmap? = withContext(Dispatchers.IO) {
+        if (!item.hasRaw) return@withContext null
+        foregroundUsbOps.incrementAndGet()
+        try {
+            when (item.sourceType) {
+                PhotoSourceType.USB_MSC -> {
+                    val key = item.rawPath ?: return@withContext null
+                    simFileMap[key]?.let { f ->
+                        if (f.exists()) return@withContext NativeFilmEngine.embeddedJpeg(f)?.let { decodePreviewJpegBytes(it) }
                     }
+                    val usbFile = mscFileMap[key] ?: return@withContext null
+                    val fileLen = runCatching { usbFile.length }.getOrDefault(0L)
+                    if (fileLen <= 0L) return@withContext null
+                    val jpegBytes = usbIoMutex.withLock {
+                        runCatching {
+                            val chunk = (activeFileSystem?.chunkSize ?: 4096).coerceIn(4096, 65536)
+                            val headLen = minOf(fileLen, 16_384L).toInt()
+                            val head = readMscBytes(usbFile, 0L, headLen, chunk) ?: return@runCatching null
+                            val rw2Range = parseRw2JpgFromRawRange(head, head.size)
+                            if (rw2Range != null && rw2Range.first.toLong() + rw2Range.second.toLong() <= fileLen) {
+                                readMscBytes(usbFile, rw2Range.first.toLong(), rw2Range.second, maxOf(chunk, 65536))
+                            } else {
+                                // Generic RAW fallback: read up to 1MB header and find largest embedded JPEG
+                                val probeLen = minOf(fileLen, 1_048_576L).toInt()
+                                val buf = readMscBytes(usbFile, 0L, probeLen, maxOf(chunk, 65536)) ?: return@runCatching null
+                                sliceLargestJpeg(buf, buf.size)
+                            }
+                        }.getOrNull()
+                    }
+                    jpegBytes?.let { decodePreviewJpegBytes(it) }
                 }
-                null
-            }
-            PhotoSourceType.USB_MTP -> {
-                val h = item.mtpObjectHandle ?: return@withContext null
-                val bytes = usbIoMutex.withLock { activeMtpDevice?.getThumbnail(h) } ?: return@withContext null
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-            }
-            PhotoSourceType.SAF_TREE -> {
-                val jpgKey = item.jpgPath
-                if (jpgKey != null) {
-                    val f = materializeSafFile(jpgKey)
-                    if (f != null) return@withContext decodeOrientedSampledBitmap(f, 360)
+                PhotoSourceType.SAF_TREE -> {
+                    val key = item.rawPath ?: return@withContext null
+                    val uri = safUriMap[key] ?: return@withContext null
+                    val buf = runCatching {
+                        context.contentResolver.openInputStream(uri)?.use { input ->
+                            val maxRead = 1_200_000
+                            val out = ByteArray(maxRead)
+                            var total = 0
+                            while (total < maxRead) {
+                                val n = input.read(out, total, maxRead - total)
+                                if (n <= 0) break
+                                total += n
+                            }
+                            if (total > 4096) out to total else null
+                        }
+                    }.getOrNull() ?: return@withContext null
+                    val rw2Range = parseRw2JpgFromRawRange(buf.first, buf.second)
+                    val jpegBytes = if (rw2Range != null && rw2Range.first + rw2Range.second <= buf.second) {
+                        buf.first.copyOfRange(rw2Range.first, rw2Range.first + rw2Range.second)
+                    } else {
+                        sliceLargestJpeg(buf.first, buf.second)
+                    }
+                    jpegBytes?.let { decodePreviewJpegBytes(it) }
                 }
-                val rawKey = item.rawPath
-                if (rawKey != null) {
-                    val f = materializeSafFile(rawKey)
-                    if (f != null) return@withContext NativeFilmEngine.extractRawThumbnailBitmap(f)
-                }
-                null
+                else -> null
             }
-            PhotoSourceType.LOCAL_URI -> null
+        } finally {
+            foregroundUsbOps.decrementAndGet()
         }
     }
 
-    suspend fun materializePhotoFile(item: CameraPhotoItem, preferRaw: Boolean): Pair<File, Boolean>? =
-        withContext(Dispatchers.IO) {
+    private fun readMscBytes(usbFile: UsbFile, startOffset: Long, length: Int, chunk: Int): ByteArray? {
+        val out = ByteArray(length)
+        val bb = ByteBuffer.allocate(chunk)
+        var done = 0
+        while (done < length) {
+            val want = minOf(chunk, length - done)
+            bb.clear()
+            bb.limit(want)
+            usbFile.read(startOffset + done, bb)
+            val got = bb.position()
+            if (got <= 0) break
+            System.arraycopy(bb.array(), 0, out, done, got)
+            done += got
+        }
+        return if (done >= length) out else null
+    }
+
+    private fun sliceLargestJpeg(buf: ByteArray, len: Int): ByteArray? {
+        val firstSoi = (0 until len - 3).firstOrNull {
+            buf[it] == 0xFF.toByte() && buf[it + 1] == 0xD8.toByte() && buf[it + 2] == 0xFF.toByte()
+        } ?: return null
+        var lastEoi = -1
+        for (i in len - 2 downTo firstSoi + 3) {
+            if (buf[i] == 0xFF.toByte() && buf[i + 1] == 0xD9.toByte()) {
+                lastEoi = i + 2
+                break
+            }
+        }
+        return if (lastEoi > firstSoi + 4096) buf.copyOfRange(firstSoi, lastEoi) else null
+    }
+
+    private fun decodePreviewJpegBytes(bytes: ByteArray): Bitmap? = runCatching {
+        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+        if (opts.outWidth <= 0 || opts.outHeight <= 0) return null
+        opts.inJustDecodeBounds = false
+        opts.inSampleSize = 1
+        while (maxOf(opts.outWidth, opts.outHeight) / opts.inSampleSize > 1440) opts.inSampleSize *= 2
+        val raw = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) ?: return null
+        if (raw.config == Bitmap.Config.ARGB_8888) raw
+        else raw.copy(Bitmap.Config.ARGB_8888, false).also { raw.recycle() }
+    }.getOrNull()
+
+    suspend fun prefetchPhoto(item: CameraPhotoItem) {
+        if (foregroundUsbOps.get() > 0) return
+        when (item.sourceType) {
+            PhotoSourceType.USB_MSC -> {
+                val key = item.rawPath ?: item.jpgPath ?: return
+                materializeMscOrSimFile(key, isForeground = false)
+            }
+            PhotoSourceType.SAF_TREE -> {
+                val key = item.rawPath ?: item.jpgPath ?: return
+                materializeSafFile(key)
+            }
+            else -> Unit
+        }
+    }
+
+    private fun extractEmbeddedJpegFromBytes(buf: ByteArray, length: Int): Bitmap? {
+        var pos = 0
+        var best: Bitmap? = null
+        var bestArea = 0
+        while (pos + 4 < length) {
+            if (buf[pos] == 0xFF.toByte() && buf[pos + 1] == 0xD8.toByte() && buf[pos + 2] == 0xFF.toByte()) {
+                var end = pos + 3
+                var foundEnd = -1
+                while (end + 1 < length) {
+                    if (buf[end] == 0xFF.toByte() && buf[end + 1] == 0xD9.toByte()) {
+                        foundEnd = end + 2
+                        break
+                    }
+                    end++
+                }
+                if (foundEnd > pos + 1024) {
+                    val bmp = com.lx3.mfilm.platform.decodeThumb(buf.copyOfRange(pos, foundEnd))
+                    if (bmp != null) {
+                        val area = bmp.width * bmp.height
+                        if (area > bestArea) {
+                            best?.recycle()
+                            best = bmp
+                            bestArea = area
+                        } else {
+                            bmp.recycle()
+                        }
+                        if (bestArea >= 160 * 120) return best
+                        pos = foundEnd
+                        continue
+                    }
+                    // Outer JPEG may contain a nested EXIF thumbnail whose EOI came first; keep scanning inside!
+                    pos += 3
+                    continue
+                }
+            }
+            pos++
+        }
+        return best
+    }
+
+    private suspend fun readMscHeaderThumb(key: String): Bitmap? {
+        simFileMap[key]?.let { f ->
+            if (f.exists()) return NativeFilmEngine.extractRawThumbnailBitmap(f)
+        }
+        val usbFile = mscFileMap[key] ?: return null
+        if (foregroundUsbOps.get() > 0) return null
+        val fileLen = runCatching { usbFile.length }.getOrDefault(0L)
+        if (fileLen <= 0L) return null
+        val maxRead = minOf(fileLen, 65_536L).toInt()
+        val data = usbIoMutex.withLock {
+            if (foregroundUsbOps.get() > 0) return@withLock null
+            runCatching {
+                val out = ByteArray(maxRead)
+                val chunk = (activeFileSystem?.chunkSize ?: 4096).coerceIn(4096, 32768)
+                val bb = ByteBuffer.allocate(chunk)
+                var offset = 0L
+                while (offset < maxRead) {
+                    if (foregroundUsbOps.get() > 0) return@runCatching null
+                    val want = minOf(chunk, maxRead - offset.toInt())
+                    bb.clear()
+                    bb.limit(want)
+                    usbFile.read(offset, bb)
+                    val got = bb.position()
+                    if (got <= 0) break
+                    System.arraycopy(bb.array(), 0, out, offset.toInt(), got)
+                    offset += got
+                }
+                if (offset > 2048) out to offset.toInt() else null
+            }.onFailure { e ->
+                android.util.Log.w("CameraUsbManager", "readMscHeaderThumb failed for $key: ${e.message}")
+            }.getOrNull()
+        } ?: return null
+        return extractEmbeddedJpegFromBytes(data.first, data.second)
+    }
+
+    private fun readSafHeaderThumb(key: String): Bitmap? {
+        val uri = safUriMap[key] ?: return null
+        val maxRead = 524_288
+        val data = runCatching {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                val out = ByteArray(maxRead)
+                var total = 0
+                while (total < maxRead) {
+                    val n = input.read(out, total, maxRead - total)
+                    if (n <= 0) break
+                    total += n
+                }
+                if (total > 2048) out to total else null
+            }
+        }.getOrNull() ?: return null
+        return extractEmbeddedJpegFromBytes(data.first, data.second)
+    }
+
+    suspend fun loadThumbnail(item: CameraPhotoItem): Bitmap? = withContext(Dispatchers.IO) {
+        if (foregroundUsbOps.get() > 0) return@withContext null
+        thumbConcurrency.withPermit {
+            if (foregroundUsbOps.get() > 0) return@withPermit null
             when (item.sourceType) {
                 PhotoSourceType.USB_MSC -> {
-                    if (preferRaw && item.rawPath != null) {
-                        val f = materializeMscOrSimFile(item.rawPath)
-                        if (f != null) return@withContext f to true
+                    val jpgKey = item.jpgPath
+                    if (jpgKey != null) {
+                        val file = materializeMscOrSimFile(jpgKey, isForeground = false)
+                        if (file != null) decodeOrientedSampledBitmap(file, 360)?.let { return@withPermit it }
                     }
-                    if (item.jpgPath != null) {
-                        val f = materializeMscOrSimFile(item.jpgPath)
-                        if (f != null) return@withContext f to false
-                    }
-                    if (item.rawPath != null) {
-                        val f = materializeMscOrSimFile(item.rawPath)
-                        if (f != null) return@withContext f to true
+                    val rawKey = item.rawPath
+                    if (rawKey != null) {
+                        readMscHeaderThumb(rawKey)?.let { return@withPermit it }
                     }
                     null
                 }
                 PhotoSourceType.USB_MTP -> {
-                    val h = item.mtpObjectHandle ?: return@withContext null
-                    val ext = (item.rawPath ?: item.jpgPath)?.substringAfterLast('.', "jpg") ?: "jpg"
-                    val name = cachedName("$h:${item.sizeBytes}:${item.lastModified}",item.baseName+"."+ext)
-                    val outFile = File(cacheDir(), "mtp_$name")
-                    if (!outFile.exists() || outFile.length()==0L || (item.sizeBytes>0 && outFile.length()!=item.sizeBytes)) {
-                        val ok = usbIoMutex.withLock {
-                            item.scanGeneration==generation && activeMtpDevice?.importFile(h, outFile.absolutePath) == true
-                        }
-                        if (!ok) { outFile.delete(); return@withContext null }
+                    val h = item.mtpObjectHandle ?: return@withPermit null
+                    val bytes = usbIoMutex.withLock {
+                        if (foregroundUsbOps.get() > 0) return@withLock null
+                        if (item.scanGeneration == generation) runCatching { activeMtpDevice?.getThumbnail(h) }.getOrNull() else null
                     }
-                    outFile to item.hasRaw
+                    val thumb = bytes?.let { com.lx3.mfilm.platform.decodeThumb(it) }
+                    if (thumb != null) return@withPermit thumb
+                    if (foregroundUsbOps.get() > 0) return@withPermit null
+                    materializePhotoFile(item, true)?.let { (file, raw) ->
+                        if (raw) NativeFilmEngine.extractRawThumbnailBitmap(file) else decodeOrientedSampledBitmap(file, 360)
+                    }
                 }
                 PhotoSourceType.SAF_TREE -> {
-                    if (preferRaw && item.rawPath != null) {
-                        val f = materializeSafFile(item.rawPath)
-                        if (f != null) return@withContext f to true
+                    val jpgKey = item.jpgPath
+                    if (jpgKey != null) {
+                        val f = materializeSafFile(jpgKey)
+                        if (f != null) decodeOrientedSampledBitmap(f, 360)?.let { return@withPermit it }
                     }
-                    if (item.jpgPath != null) {
-                        val f = materializeSafFile(item.jpgPath)
-                        if (f != null) return@withContext f to false
-                    }
-                    if (item.rawPath != null) {
-                        val f = materializeSafFile(item.rawPath)
-                        if (f != null) return@withContext f to true
+                    val rawKey = item.rawPath
+                    if (rawKey != null) {
+                        readSafHeaderThumb(rawKey)?.let { return@withPermit it }
+                        val f = materializeSafFile(rawKey)
+                        if (f != null) return@withPermit NativeFilmEngine.extractRawThumbnailBitmap(f)
                     }
                     null
                 }
                 PhotoSourceType.LOCAL_URI -> null
             }
         }
+    }
 
-    private suspend fun materializeMscOrSimFile(key: String): File? {
+    suspend fun materializePhotoFile(item: CameraPhotoItem, preferRaw: Boolean): Pair<File, Boolean>? =
+        withContext(Dispatchers.IO) {
+            foregroundUsbOps.incrementAndGet()
+            try {
+                when (item.sourceType) {
+                    PhotoSourceType.USB_MSC -> {
+                        if (preferRaw && item.rawPath != null) {
+                            val f = materializeMscOrSimFile(item.rawPath, isForeground = true)
+                            if (f != null) return@withContext f to true
+                        }
+                        if (item.jpgPath != null) {
+                            val f = materializeMscOrSimFile(item.jpgPath, isForeground = true)
+                            if (f != null) return@withContext f to false
+                        }
+                        if (item.rawPath != null) {
+                            val f = materializeMscOrSimFile(item.rawPath, isForeground = true)
+                            if (f != null) return@withContext f to true
+                        }
+                        null
+                    }
+                    PhotoSourceType.USB_MTP -> {
+                        val h = item.mtpObjectHandle ?: return@withContext null
+                        val ext = (item.rawPath ?: item.jpgPath)?.substringAfterLast('.', "jpg") ?: "jpg"
+                        val name = cachedName("$sessionId:$generation:$h:${item.sizeBytes}:${item.lastModified}",item.baseName+"."+ext)
+                        val outFile = File(cacheDir(), "mtp_$name")
+                        usbIoMutex.withLock {
+                            if (item.scanGeneration!=generation) return@withLock null
+                            fun valid(f:File) = f.length()>0 && (item.sizeBytes<=0 || item.sizeBytes==0xffffffffL || f.length()==item.sizeBytes)
+                            if (!valid(outFile)) {
+                                val tmp=File(cacheDir(),"mtp_$name.part")
+                                try {
+                                    val ok=activeMtpDevice?.importFile(h,tmp.absolutePath)==true
+                                    if (!ok || !valid(tmp) || !tmp.renameTo(outFile)) return@withLock null
+                                } finally { tmp.delete() }
+                            }
+                            outFile to item.hasRaw
+                        }
+                    }
+                    PhotoSourceType.SAF_TREE -> {
+                        if (preferRaw && item.rawPath != null) {
+                            val f = materializeSafFile(item.rawPath)
+                            if (f != null) return@withContext f to true
+                        }
+                        if (item.jpgPath != null) {
+                            val f = materializeSafFile(item.jpgPath)
+                            if (f != null) return@withContext f to false
+                        }
+                        if (item.rawPath != null) {
+                            val f = materializeSafFile(item.rawPath)
+                            if (f != null) return@withContext f to true
+                        }
+                        null
+                    }
+                    PhotoSourceType.LOCAL_URI -> null
+                }
+            } finally {
+                foregroundUsbOps.decrementAndGet()
+            }
+        }
+
+    private suspend fun materializeMscOrSimFile(key: String, isForeground: Boolean = true): File? {
         simFileMap[key]?.let { if (it.exists()) return it }
 
         val usbFile = mscFileMap[key] ?: return null
-        val safeName = cachedName("${activeMscDevice?.usbDevice?.deviceId}:${usbFile.lastModified()}:${usbFile.length}",key)
+        val expected = runCatching { usbFile.length }.getOrDefault(0L)
+        if (expected <= 0L) return null
+        val mod = runCatching { usbFile.lastModified() }.getOrDefault(0L)
+        val safeName = cachedName("$sessionId:${activeMscDevice?.usbDevice?.deviceId}:$mod:$expected", key)
         val outFile = File(cacheDir(), "msc_$safeName")
-        if (outFile.exists() && outFile.length() == usbFile.length && usbFile.length > 0L) {
+        if (outFile.exists() && outFile.length() == expected) {
             return outFile
         }
+        if (!isForeground && foregroundUsbOps.get() > 0) return null
         return usbIoMutex.withLock {
-            if (outFile.exists() && outFile.length() == usbFile.length && usbFile.length > 0L) {
+            if (outFile.exists() && outFile.length() == expected) {
                 return@withLock outFile
             }
-            runCatching {
-                UsbFileInputStream(usbFile).use { input ->
-                    FileOutputStream(outFile).use { output ->
-                        val buf = ByteArray(64 * 1024)
-                        while (true) {
-                            val read = input.read(buf)
-                            if (read <= 0) break
-                            output.write(buf, 0, read)
+            if (!isForeground && foregroundUsbOps.get() > 0) return@withLock null
+            for (attempt in 1..2) {
+                val partial = File.createTempFile("msc_", ".part", cacheDir())
+                val ok = runCatching {
+                    val baseChunk = (activeFileSystem?.chunkSize ?: 4096).coerceAtLeast(4096)
+                    val bufSize = if (attempt == 1) (baseChunk * 64).coerceIn(65536, 262144) else baseChunk.coerceIn(4096, 16384)
+                    val bb = ByteBuffer.allocate(bufSize)
+                    FileOutputStream(partial).use { output ->
+                        var offset = 0L
+                        while (offset < expected) {
+                            if (!isForeground && foregroundUsbOps.get() > 0) return@runCatching false
+                            val want = minOf(bufSize.toLong(), expected - offset).toInt()
+                            bb.clear()
+                            bb.limit(want)
+                            usbFile.read(offset, bb)
+                            val got = bb.position()
+                            if (got <= 0) break
+                            output.write(bb.array(), 0, got)
+                            offset += got
                         }
                     }
-                }
-                outFile
-            }.getOrNull()
+                    partial.length() == expected && partial.renameTo(outFile)
+                }.onFailure { e ->
+                    android.util.Log.w("CameraUsbManager", "MSC read attempt $attempt failed ($key): ${e.message}")
+                }.getOrDefault(false)
+                if (ok) return@withLock outFile
+                partial.delete()
+                if (attempt == 1) delay(150)
+            }
+            null
         }
     }
 
@@ -712,11 +1067,13 @@ class CameraUsbManager(private val context: Context) {
 
     private fun materializeSafFile(key: String): File? {
         val uri = safUriMap[key] ?: return null
-        val safeName = cachedName(uri.toString()+":"+DocumentFile.fromSingleUri(context,uri)?.lastModified(),key)
+        val doc=DocumentFile.fromSingleUri(context,uri)
+        val size=doc?.length() ?: 0L
+        val safeName = cachedName("$uri:${doc?.lastModified()}:$size",key)
         val outFile = File(cacheDir(), "saf_$safeName")
-        if (outFile.exists() && outFile.length() > 0L) return outFile
+        fun valid(file:File)=file.length()>0 && (size<=0 || file.length()==size)
         return synchronized(safWriteLock) {
-            if (outFile.exists() && outFile.length() > 0L) return@synchronized outFile
+            if (valid(outFile)) return@synchronized outFile
             val tmpFile = File(cacheDir(), "saf_${safeName}.tmp")
             runCatching {
                 context.contentResolver.openInputStream(uri)?.use { input ->
@@ -729,10 +1086,7 @@ class CameraUsbManager(private val context: Context) {
                         }
                     }
                 } ?: return@runCatching null
-                if (!tmpFile.renameTo(outFile)) {
-                    tmpFile.copyTo(outFile, overwrite = true)
-                    tmpFile.delete()
-                }
+                check(valid(tmpFile) && tmpFile.renameTo(outFile))
                 outFile
             }.onFailure {
                 tmpFile.delete()
@@ -813,6 +1167,9 @@ class CameraUsbManager(private val context: Context) {
             else -> "USB 读卡器/相机 (${String.format("%04X:%04X", device.vendorId, device.productId)})"
         }
     }
+
+    // Hand-rolled warmUpMscScsi() CBW/CSW packet sender removed:
+    // fixed directly in vendored libaums ScsiBlockDevice.kt (upstream Issue #410).
 
     private fun closeAll() {
         generation++

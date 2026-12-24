@@ -1,7 +1,6 @@
 package com.lx3.mfilm.ui
 
-import android.content.Intent
-import androidx.activity.compose.BackHandler
+import com.lx3.mfilm.platform.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -22,9 +21,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CropOriginal
+import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.CropOriginal
+import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Scaffold
@@ -40,7 +41,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -51,16 +51,23 @@ import com.lx3.mfilm.ui.screens.CameraTabScreen
 import com.lx3.mfilm.ui.screens.EditorScreen
 import com.lx3.mfilm.ui.screens.FramesTabScreen
 import com.lx3.mfilm.ui.screens.ProfileTabScreen
+import com.lx3.mfilm.ui.screens.VideoTabScreen
 import com.lx3.mfilm.ui.theme.DarkroomColors
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @Composable
 fun DarkroomApp(
     viewModel: MainViewModel,
     onPickLocalPhoto: () -> Unit,
     onPickFramePhoto: () -> Unit,
+    onImportDiyFramePng: () -> Unit = {},
+    onPickVideo: () -> Unit = {},
     onPickCameraFolder: () -> Unit,
-    onImportCubeLut: () -> Unit
+    onImportCubeLut: () -> Unit,
+    onShareRecipeText: (String, String) -> Unit = { _, _ -> },
+    onImportRecipeFile: () -> Unit = {},
+    mcpConfigJson: String? = null
 ) {
     val activeTab by viewModel.activeTab.collectAsState()
     val connectionState by viewModel.connectionState.collectAsState()
@@ -69,13 +76,21 @@ fun DarkroomApp(
     val filmStocks by viewModel.filmStocks.collectAsState()
     val editorState by viewModel.editorState.collectAsState()
     val frameStudio by viewModel.frameStudio.collectAsState()
+    val videoStudio by viewModel.videoStudio.collectAsState()
     val filmPreviewThumbs by viewModel.filmPreviewThumbs.collectAsState()
     val batchSelectedIds by viewModel.batchSelectedIds.collectAsState()
     androidx.compose.runtime.LaunchedEffect(photos.firstOrNull()?.scanGeneration) {
         viewModel.clearBatchSelection()
     }
     val batchProgress by viewModel.batchProgress.collectAsState()
+    val catalogEntries by viewModel.catalogEntries.collectAsState()
+    val triageFilter by viewModel.triageFilter.collectAsState()
+    val savedRecipes by viewModel.recipes.collectAsState()
+    val copiedSettings by viewModel.copiedSettings.collectAsState()
+    val aiConfig by viewModel.aiConfig.collectAsState()
     val preferences by viewModel.preferences.collectAsState()
+    var showAiOptimizeSheet by remember { mutableStateOf(false) }
+    var showAiCommandSheet by remember { mutableStateOf(false) }
     val cacheSizeBytes by viewModel.cacheSizeBytes.collectAsState()
     val showBatchExportSheet by viewModel.showBatchExportSheet.collectAsState()
     val batchSamplePhoto by viewModel.batchSamplePhoto.collectAsState()
@@ -83,7 +98,8 @@ fun DarkroomApp(
     val isLoadingBatchPreview by viewModel.isLoadingBatchPreview.collectAsState()
     val lastExportedUri by viewModel.lastExportedUri.collectAsState()
 
-    val context = LocalContext.current
+    val context = platformContext()
+    val uiScope = androidx.compose.runtime.rememberCoroutineScope()
     var showSplash by remember { mutableStateOf(true) }
     val isEditorOpen = editorState.activePhoto != null
 
@@ -93,13 +109,17 @@ fun DarkroomApp(
     // 3. Editor open -> return to Camera tab
     // 4. Multi-select active -> clear selection
     // 5. Non-Camera tab (FRAMES / PROFILE) -> return to Camera tab
-    BackHandler(
+    PlatformBack(
         enabled = showBatchExportSheet ||
+            showAiOptimizeSheet ||
+            showAiCommandSheet ||
             isEditorOpen ||
             batchSelectedIds.isNotEmpty() ||
             activeTab != MainTab.CAMERA
     ) {
         when {
+            showAiOptimizeSheet -> showAiOptimizeSheet = false
+            showAiCommandSheet -> showAiCommandSheet = false
             showBatchExportSheet -> viewModel.closeBatchExportSheet()
             isEditorOpen && editorState.isImmersiveMode -> viewModel.toggleImmersiveMode()
             isEditorOpen -> viewModel.closeEditor()
@@ -118,23 +138,58 @@ fun DarkroomApp(
 
     Box(modifier = Modifier.fillMaxSize().background(DarkroomColors.BgGround)) {
         if (isEditorOpen) {
+            val activeEntry = editorState.activePhoto?.let { catalogEntries[com.lx3.mfilm.settings.photoCatalogKey(it)] }
             EditorScreen(
                 state = editorState,
                 filmStocks = filmStocks,
                 filmPreviewThumbs = filmPreviewThumbs,
                 preferences = preferences,
+                recipes = savedRecipes,
+                hasCopiedSettings = copiedSettings != null,
+                activeRating = activeEntry?.rating ?: 0,
+                activeExcluded = activeEntry?.excluded ?: false,
                 onBack = { viewModel.closeEditor() },
                 onNavigatePhoto = { delta -> viewModel.navigatePhoto(delta) },
                 onSelectCategory = { cat -> viewModel.selectCategory(cat) },
+                onSelectSceneTag = { tag -> viewModel.selectSceneTag(tag) },
+                onToggleMatrixMode = { viewModel.toggleFilmMatrixMode() },
                 onSelectFilm = { idx -> viewModel.selectFilm(idx) },
                 onToggleFavoriteFilm = { key -> viewModel.toggleFavoriteFilm(key) },
                 onToggleFavoritePaper = { paper -> viewModel.toggleFavoritePaper(paper) },
                 onSetPanelMode = { mode -> viewModel.setPanelMode(mode) },
                 onToggleImmersive = { viewModel.toggleImmersiveMode() },
                 onUpdateSettings = { transform -> viewModel.updateSettings(transform) },
+                onUndo = { viewModel.undo() },
+                onRedo = { viewModel.redo() },
                 onReset = { viewModel.resetAdjustments() },
                 onCompareOriginal = { cmp -> viewModel.setCompareOriginal(cmp) },
-                onSaveRecipe=viewModel::saveRecipe,
+                onEmbeddedPreview = viewModel::useEmbeddedPreview,
+                onSaveRecipe = viewModel::saveRecipe,
+                onApplyRecipe = viewModel::applyRecipeToActive,
+                onRenameRecipe = viewModel::renameRecipe,
+                onDeleteRecipe = viewModel::deleteRecipe,
+                onCopySettings = viewModel::copyCurrentSettings,
+                onPasteSettings = viewModel::pasteSettingsToActive,
+                onShareRecipe = { r -> onShareRecipeText(r.name, viewModel.exportRecipeShareCode(r)) },
+                onGetRecipeShareCode = viewModel::exportRecipeShareCode,
+                onImportRecipeText = viewModel::importRecipeText,
+                onImportRecipeFile = onImportRecipeFile,
+                onSetRating = { r ->
+                    editorState.activePhoto?.let {
+                        viewModel.setPhotosRating(listOf(it), r, autoAdvance = preferences.autoAdvanceOnRate)
+                    }
+                },
+                onToggleExcluded = {
+                    editorState.activePhoto?.let { item ->
+                        val curEx = activeEntry?.excluded ?: false
+                        viewModel.setPhotosExcluded(listOf(item), !curEx)
+                    }
+                },
+                onOpenAiOptimize = { showAiOptimizeSheet = true },
+                onApplyCameraRescue = viewModel::applyCameraRescueProfile,
+                onExportExposureStrip = viewModel::exportExposureTestStrip,
+                onExportFilmStrip = viewModel::exportFilmTestStrip,
+                onExportRecipeCard = viewModel::exportRecipeCardPng,
                 onExport = { viewModel.exportCurrentPhoto() }
             )
         } else {
@@ -161,6 +216,13 @@ fun DarkroomApp(
                                 thumbnails = thumbnails,
                                 batchSelectedIds = batchSelectedIds,
                                 batchProgress = batchProgress,
+                                catalogEntries = catalogEntries,
+                                triageFilter = triageFilter,
+                                recipes = savedRecipes,
+                                onSetTriageFilter = { viewModel.setTriageFilter(it) },
+                                onRatePhotos = { items, r -> viewModel.setPhotosRating(items, r) },
+                                onExcludePhotos = { items, ex -> viewModel.setPhotosExcluded(items, ex) },
+                                onApplyRecipeToPhotos = { items, r -> viewModel.applyRecipeToPhotos(items, r) },
                                 onRequestThumb = { viewModel.requestThumbnail(it) },
                                 onOpenPhoto = { viewModel.openCameraPhoto(it) },
                                 onToggleBatchSelect = { viewModel.toggleBatchSelect(it) },
@@ -168,20 +230,54 @@ fun DarkroomApp(
                                 onClearBatchSelection = { viewModel.clearBatchSelection() },
                                 onDeletePhotos=viewModel::deleteSelected,
                                 onOpenBatchExport = { viewModel.openBatchExportSheet() },
+                                onCancelBatchExport = { viewModel.cancelBatchExport() },
                                 onPickCameraFolder = onPickCameraFolder,
                                 onPickLocalPhoto = onPickLocalPhoto,
-                                onRefreshUsb = { viewModel.scanUsbCamera() }
+                                onRefreshUsb = { viewModel.scanUsbCamera() },
+                                onOpenAiCommand = { showAiCommandSheet = true },
+                                onExportContactSheet = { target -> viewModel.exportContactSheetFor(target) },
+                                onRunBurstPicker = { target ->
+                                    uiScope.launch {
+                                        val res = viewModel.runBurstPicker(target)
+                                        viewModel.showToast(res.getOrElse { "连拍检测失败：${it.message}" })
+                                    }
+                                }
+                            )
+                        }
+                        MainTab.VIDEO -> {
+                            VideoTabScreen(
+                                state = videoStudio,
+                                filmStocks = filmStocks,
+                                preferences = preferences,
+                                onPickVideo = onPickVideo,
+                                onSelectCategory = { viewModel.setVideoCategory(it) },
+                                onSelectFilm = { viewModel.selectVideoFilm(it) },
+                                onToggleFavoriteFilm = { viewModel.toggleFavoriteFilm(it) },
+                                onUpdateSettings = { viewModel.updateVideoSettings(it) },
+                                onSeekMs = { viewModel.seekVideoMs(it) },
+                                onTogglePlay = { viewModel.toggleVideoPlay() },
+                                onCompareOriginal = { viewModel.setVideoCompareOriginal(it) },
+                                onToggleMute = { viewModel.toggleVideoMute() },
+                                onToggle24fps = { viewModel.toggleVideo24fps() },
+                                onSetTrimStart = { viewModel.setVideoTrimStart(it) },
+                                onSetTrimEnd = { viewModel.setVideoTrimEnd(it) },
+                                onExportVideo = { viewModel.exportVideo() },
+                                onCancelExport = { viewModel.cancelVideoExport() }
                             )
                         }
                         MainTab.FRAMES -> {
                             FramesTabScreen(
                                 state = frameStudio,
                                 cameraPhotos = photos,
+                                filmStocks = filmStocks,
                                 thumbnails = thumbnails,
                                 onRequestThumb = { viewModel.requestThumbnail(it) },
                                 onSelectCameraPhoto = { viewModel.loadFrameSourceFromCamera(it) },
                                 onPickLocalPhotoForFrame = onPickFramePhoto,
+                                onSelectFilm = { viewModel.setFrameStudioFilmIndex(it) },
                                 onSelectStyle = { viewModel.setFrameStudioStyle(it) },
+                                onUpdateDiyFrame = { viewModel.updateFrameStudioDiy(it) },
+                                onImportDiyPng = onImportDiyFramePng,
                                 onToggleWatermark = { viewModel.setFrameWatermark(it) },
                                 onPanZoomFrame = { dx, dy, z -> viewModel.panZoomFrameStudio(dx, dy, z) },
                                 onResetFrameCrop = { viewModel.resetFrameStudioCrop() },
@@ -193,12 +289,22 @@ fun DarkroomApp(
                             ProfileTabScreen(
                                 preferences = preferences,
                                 filmStocks = filmStocks,
+                                recipes = savedRecipes,
                                 cacheSizeBytes = cacheSizeBytes,
                                 onToggleFavoriteFilm = { viewModel.toggleFavoriteFilm(it) },
                                 onToggleFavoritePaper = { viewModel.toggleFavoritePaper(it) },
+                                onDeleteRecipe = { viewModel.deleteRecipe(it) },
+                                onShareRecipe = { r -> onShareRecipeText(r.name, viewModel.exportRecipeShareCode(r)) },
+                                onGetRecipeShareCode = viewModel::exportRecipeShareCode,
+                                onImportRecipeText = viewModel::importRecipeText,
+                                onImportRecipeFile = onImportRecipeFile,
                                 onImportCubeLut = onImportCubeLut,
                                 onUpdatePreferences = { viewModel.updatePreferences(it) },
-                                onClearCache = { viewModel.clearLocalCache() }
+                                onClearCache = { viewModel.clearLocalCache() },
+                                aiConfig = aiConfig,
+                                onUpdateAiConfig = viewModel::updateAiConfig,
+                                onTestAiConnection = viewModel::testAiConnection,
+                                mcpConfigJson = mcpConfigJson
                             )
                         }
                     }
@@ -206,13 +312,43 @@ fun DarkroomApp(
             }
         }
 
+        if (showAiOptimizeSheet && isEditorOpen) {
+            com.lx3.mfilm.ui.components.AiOptimizeBottomSheet(
+                isConfigured = aiConfig.isConfigured,
+                filmStocks = filmStocks,
+                onRunOptimize = { hint -> viewModel.runAiOptimizeActive(hint) },
+                onApplyPlan = { plan -> viewModel.applyAiOptimizePlan(plan) },
+                onOpenSettings = {
+                    viewModel.closeEditor()
+                    viewModel.selectTab(MainTab.PROFILE)
+                },
+                onDismiss = { showAiOptimizeSheet = false }
+            )
+        }
+
+        if (showAiCommandSheet) {
+            val filtered = photos.filter { triageFilter.matches(catalogEntries[com.lx3.mfilm.settings.photoCatalogKey(it)]) }
+            val targetList = if (batchSelectedIds.isNotEmpty()) photos.filter { it.id in batchSelectedIds } else filtered
+            com.lx3.mfilm.ui.components.AiCommandBottomSheet(
+                isConfigured = aiConfig.isConfigured,
+                photoCount = targetList.size,
+                onPlanCommand = { cmd, progress -> viewModel.planSpokenBatchCommand(cmd, targetList, onProgress = progress) },
+                onCommitPlan = { prev -> viewModel.commitBatchPlanPreview(prev) },
+                onOpenSettings = { viewModel.selectTab(MainTab.PROFILE) },
+                onDismiss = { showAiCommandSheet = false }
+            )
+        }
+
         // Batch Export Bottom Sheet
         if (showBatchExportSheet) {
-            val exportCount = if (batchSelectedIds.isNotEmpty()) batchSelectedIds.size else photos.size
+            val filtered = photos.filter { triageFilter.matches(catalogEntries[com.lx3.mfilm.settings.photoCatalogKey(it)]) }
+            val targetList = if (batchSelectedIds.isNotEmpty()) photos.filter { it.id in batchSelectedIds } else filtered
+            val hasOwn = targetList.any { catalogEntries[com.lx3.mfilm.settings.photoCatalogKey(it)]?.settings != null }
             BatchExportBottomSheet(
-                recipes=viewModel.recipes.collectAsState().value,
-                onRecipe=viewModel::chooseBatchRecipe,onRename=viewModel::renameRecipe,
-                photoCount = exportCount,
+                recipes = savedRecipes,
+                onRecipe = viewModel::chooseBatchRecipe,
+                onRename = viewModel::renameRecipe,
+                photoCount = targetList.size,
                 filmStocks = filmStocks,
                 preferences = preferences,
                 samplePhoto = batchSamplePhoto,
@@ -224,7 +360,15 @@ fun DarkroomApp(
                 onRenderSample = { f, p, d -> viewModel.renderBatchSamplePreview(f, p, d) },
                 onToggleFavoriteFilm = { viewModel.toggleFavoriteFilm(it) },
                 onToggleFavoritePaper = { viewModel.toggleFavoritePaper(it) },
-                onConfirmExport = { f, p, d, folder -> viewModel.exportBatchWithFilm(f, p, d, subFolder = folder) },
+                hasSavedPhotoSettings = hasOwn,
+                onConfirmExport = { f, p, d, folder, own, byStar ->
+                    viewModel.exportBatchWithFilm(
+                        f, p, d,
+                        subFolder = folder,
+                        useOwnSettings = own,
+                        groupByStarFolder = byStar
+                    )
+                },
                 onDismiss = { viewModel.closeBatchExportSheet() }
             )
         }
@@ -261,11 +405,7 @@ fun DarkroomApp(
                                 val uri = lastExportedUri
                                 if (uri != null) {
                                     runCatching {
-                                        val intent = Intent(Intent.ACTION_VIEW).apply {
-                                            setDataAndType(uri, "image/jpeg")
-                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                        }
-                                        context.startActivity(intent)
+                                        context.showPhoto(uri)
                                     }
                                 }
                                 viewModel.clearToast()
@@ -306,6 +446,7 @@ private fun CcdFilmBottomBar(
                 val selected = tab == activeTab
                 val icon = when (tab) {
                     MainTab.CAMERA -> if (selected) Icons.Filled.CameraAlt else Icons.Outlined.CameraAlt
+                    MainTab.VIDEO -> if (selected) Icons.Filled.Movie else Icons.Outlined.Movie
                     MainTab.FRAMES -> if (selected) Icons.Filled.CropOriginal else Icons.Outlined.CropOriginal
                     MainTab.PROFILE -> if (selected) Icons.Filled.Person else Icons.Outlined.Person
                 }

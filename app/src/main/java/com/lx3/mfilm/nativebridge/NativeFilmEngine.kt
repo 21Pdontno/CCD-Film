@@ -1,8 +1,6 @@
 package com.lx3.mfilm.nativebridge
 
-import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
+import com.lx3.mfilm.platform.*
 import com.lx3.mfilm.model.DevelopSettings
 import java.io.File
 
@@ -83,9 +81,21 @@ object NativeFilmEngine {
         }
     }
 
+    fun embeddedJpeg(file:File): ByteArray? = nativeExtractRawThumb(file.absolutePath)
+
     fun extractRawThumbnailBitmap(rawFile: File): Bitmap? {
-        val jpeg = nativeExtractRawThumb(rawFile.absolutePath) ?: return null
-        return BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size)
+        embeddedJpeg(rawFile)?.let { jpeg ->
+            decodeThumb(jpeg)?.let { return it }
+        }
+        val handle = decodeRawToHandle(rawFile, 360, true)
+        if (handle == 0L) return null
+        try {
+            val (width, height) = getImageSize(handle) ?: return null
+            val bitmap = Bitmap.createBitmap(width, height, argbConfig)
+            if (render(handle, DevelopSettings(), true, bitmap)) return bitmap
+            bitmap.recycle()
+            return null
+        } finally { releaseHandle(handle) }
     }
 
     fun decodeRawToHandle(rawFile: File, maxDim: Int, halfSize: Boolean): Long {
@@ -93,10 +103,10 @@ object NativeFilmEngine {
     }
 
     fun loadBitmapToHandle(bitmap: Bitmap): Long {
-        val argb = if (bitmap.config == Bitmap.Config.ARGB_8888) {
+        val argb = if (bitmap.config == argbConfig) {
             bitmap
         } else {
-            bitmap.copy(Bitmap.Config.ARGB_8888, false)
+            bitmap.copy(argbConfig, false)
         }
         val handle = nativeLoadFromBitmap(argb)
         if (argb !== bitmap) argb.recycle()
@@ -145,6 +155,38 @@ object NativeFilmEngine {
         if (handle != 0L) nativeReleaseImage(handle)
     }
 
+    fun renderRgbaFrame(
+        inBuffer: java.nio.ByteBuffer,
+        outBuffer: java.nio.ByteBuffer,
+        width: Int,
+        height: Int,
+        settings: DevelopSettings,
+        bypassOriginal: Boolean,
+        frameSeed: Int
+    ): Boolean {
+        return nativeRenderRgbaFrame(
+            inBuffer, outBuffer, width, height,
+            settings.filmIndex,
+            settings.intensity,
+            settings.exposureEv,
+            settings.warmth,
+            settings.tint,
+            settings.pushStops,
+            settings.bwFilter.ordinal,
+            settings.halationScale,
+            settings.halationThreshold,
+            settings.bloomScale,
+            settings.grainScale,
+            settings.grainSize,
+            settings.vignetteScale,
+            settings.printPaper.ordinal,
+            bypassOriginal,
+            frameSeed
+        )
+    }
+
+    fun getBuiltinLutBytes(index: Int): ByteArray? = nativeGetBuiltinLutBytes(index)
+
     private external fun nativeLoadBuiltinLut(index: Int, data: ByteArray): Boolean
     private external fun nativeLoadCustomCube(utf8Bytes: ByteArray): String
     private external fun nativeExtractRawThumb(path: String): ByteArray?
@@ -171,6 +213,31 @@ object NativeFilmEngine {
         bypassOriginal: Boolean,
         outBitmap: Bitmap
     ): Boolean
+
+    private external fun nativeRenderRgbaFrame(
+        inBuffer: java.nio.ByteBuffer,
+        outBuffer: java.nio.ByteBuffer,
+        width: Int,
+        height: Int,
+        filmIndex: Int,
+        intensity: Float,
+        exposureEv: Float,
+        warmth: Float,
+        tint: Float,
+        pushStops: Float,
+        bwFilter: Int,
+        halationScale: Float,
+        halationThreshold: Float,
+        bloomScale: Float,
+        grainScale: Float,
+        grainSize: Float,
+        vignetteScale: Float,
+        printPaper: Int,
+        bypassOriginal: Boolean,
+        frameSeed: Int
+    ): Boolean
+
+    private external fun nativeGetBuiltinLutBytes(index: Int): ByteArray?
 
     private external fun nativeReleaseImage(handle: Long)
 }

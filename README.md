@@ -1,101 +1,201 @@
-<h1 align="center"><img src="docs/images/ccd-film-centered-ee320715.jpg" width="100%" alt="CCD-Film"></h1>
+<p align="center">
+  <a href="https://21Pdontno.github.io/CCD-Film/">
+    <img src="docs/images/readme_banner_v8.jpg" width="100%" alt="CCD-Film — Every Old CCD, Reborn in Silver Halide" />
+  </a>
+</p>
 
-<p align="center"><strong>A pocket darkroom for your camera’s RAW files and JPEGs.</strong><br>
-<sub>Android 8.0+ &nbsp; · &nbsp; Offline processing &nbsp; · &nbsp; 1.0.0-alpha</sub></p>
+<p align="center">
+  <strong>Every Old CCD, Reborn in Silver Halide.</strong><br />
+  <sub>Android 8.0+ · Windows x64 · 100% Offline Darkroom · Instant USB/SD RAW · Lossless PNG &amp; EXIF · Built-in AI MCP</sub>
+</p>
 
-<p align="center"><strong>English</strong> · <a href="README_CN.md">简体中文</a> &nbsp; | &nbsp; <a href="#gallery">Sample gallery</a> · <a href="#workflow">Quick start</a> · <a href="#build">Build</a></p>
+<p align="center">
+  <a href="https://21Pdontno.github.io/CCD-Film/">
+    <img src="https://img.shields.io/badge/%F0%9F%8C%90_Visit_Official_Website_%26_Online_Darkroom-B63A32?style=for-the-badge" alt="Visit CCD-Film Official Website" />
+  </a>
+  <a href="https://github.com/21Pdontno/CCD-Film/releases/latest/download/CCD-Film-Android.apk">
+    <img src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F_Download_Android_(APK)-46151A?style=for-the-badge" alt="Download Android APK" />
+  </a>
+  <a href="https://github.com/21Pdontno/CCD-Film/releases/latest/download/CCD-Film-Windows-x64.zip">
+    <img src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F_Download_Windows_x64_(ZIP)-1E1916?style=for-the-badge" alt="Download Windows x64 ZIP" />
+  </a>
+</p>
 
-## A darkroom for the ride home
+<p align="center">
+  <strong>English</strong> · <a href="README_CN.md">简体中文</a> &nbsp; | &nbsp;
+  <a href="https://21Pdontno.github.io/CCD-Film/"><strong>Launch Website ↗</strong></a> ·
+  <a href="docs/index.html">Website Source (docs/index.html)</a> ·
+  <a href="#gallery">Gallery</a> ·
+  <a href="#pipeline">5-Step Darkroom</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#desktop-mcp">Desktop &amp; MCP</a>
+</p>
 
-CCD-Film is an Android photo editor for people who shoot with a digital camera. Plug the card into your phone after a walk, pick a frame and try a film stock before the pictures leave your hands. Development runs locally and saves a new JPEG to your gallery. You can start from a camera RAW file or give an existing JPEG the same film, paper and framing treatment.
+<p align="center">
+  <a href="desktop/README.md">Windows x64 Guide</a> ·
+  <a href="docs/compatibility.md">Tested Camera Formats</a> ·
+  <a href="docs/MCP使用说明.md">MCP Guide (CN)</a> ·
+  <a href="docs/AI_MCP_批量修图与审美操作手册.md">AI Batch Playbook (CN)</a>
+</p>
 
-The **Camera** tab handles browsing and development. Open **Frames** to mount a photo and position it inside the border. **Profile** holds your favourite stocks and papers, custom LUT import and export preferences.
+---
+
+## Why CCD-Film?
+
+> **You don't need an overpriced hype camera just to chase a film look. Any 2000s classic CCD or digital camera can come alive with authentic silver halide character.**
+
+Classic CCD sensors preserve **raw, un-smeared organic noise** that pairs naturally with analog film grain — yet old cameras ship without film simulations, and proprietary RAW formats (`.RW2 / .ARW / .CR2 / .NEF / .RAF / .ORF / .DNG`) are painful to edit on mobile. **CCD-Film** puts a complete, 100% offline darkroom in your pocket and on your desktop:
+
+- **One-stop card-to-print workflow**: Plug in a card reader → instant RAW preview → 1–4 star triage → linear tone & CIELAB chroma denoise → **32 film stocks + 10 print papers + 11 classic CCD profiles** → natural portrait retouching → **13 authentic Polaroid & 35mm frames** → batch export lossless PNG or EXIF JPEG.
+- **100% Offline & Read-Only Originals**: Zero cloud uploads, works completely offline, and never writes to your camera's SD card or `DCIM` directory.
+- **Try it live**: Click **[Visit Official Website](https://21Pdontno.github.io/CCD-Film/)** above to interactively test film stocks, Polaroid/35mm borders, and drag-to-compose right in your browser.
+
+---
 
 <a name="gallery"></a>
 
-## Sample gallery
+## Real-Engine Gallery (Rendered Locally by CCD-Film C++17 Core)
 
-Choose from 26 film looks. Compare skin tones and highlights in the portrait, then look at the glow around the signs in the night scene.
+<table>
+  <tr>
+    <td align="center" width="33%">
+      <img src="docs/assets/v2/umbrella_portra400.jpg" width="100%" alt="Orange Umbrella — Kodak Portra 400" /><br />
+      <sub><strong>Orange Umbrella</strong> · Kodak Portra 400</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/assets/v2/coffee_gold200.jpg" width="100%" alt="Window Light Coffee — Kodak Gold 200" /><br />
+      <sub><strong>Window Light Coffee</strong> · Kodak Gold 200</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/assets/v2/overpass_gold200.jpg" width="100%" alt="Sunset Underpass — Kodak Gold 200" /><br />
+      <sub><strong>Sunset Underpass</strong> · Kodak Gold 200</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="33%">
+      <img src="docs/assets/v2/ocean_duo_portra400.jpg" width="100%" alt="Dusk by the Sea — Kodak Portra 400" /><br />
+      <sub><strong>Dusk by the Sea</strong> · Kodak Portra 400</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/assets/v2/village_pro400h.jpg" width="100%" alt="Coastal Stone Village — Fujifilm Pro 400H" /><br />
+      <sub><strong>Coastal Stone Village</strong> · Fujifilm Pro 400H</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/assets/v2/sand_portra400.jpg" width="100%" alt="Striped Beach Umbrella — Kodak Portra 400" /><br />
+      <sub><strong>Striped Beach Umbrella</strong> · Kodak Portra 400</sub>
+    </td>
+  </tr>
+</table>
 
-![Before and after developing a portrait, night scene, park and still life](docs/images/before_after_showcase.png)
+---
 
-<p align="center"><sub>Before and after · Portrait / Night café / Afternoon park / Monochrome still life</sub></p>
+<a name="pipeline"></a>
 
-<a name="workflow"></a>
+## 5-Step Linear Darkroom Pipeline
 
-## Develop your first photo
+All exposure recovery, chroma denoising, and portrait edits run in **linear space before the film curve**, preventing clipped highlights and muddy shadows.
 
-1. Open the camera tab, connect a reader and grant access, or import a photo through the system picker. Direct camera access depends on the camera’s USB mode and the phone.
-2. Select a photo and turn the film dial. Hold the comparison control to see the original while adjusting exposure, grain or halation.
-3. Start with the standard scan, then switch print profiles to compare skin tones, shadows and highlights. Add a frame and adjust the crop if desired.
-4. Export a JPEG or export a batch. The profile tab contains the JPEG quality, EXIF and film tag settings.
+<table>
+  <tr>
+    <td align="center" width="25%">
+      <img src="docs/assets/v2/pipeline/step1_raw.jpg" width="100%" alt="Step 1 Linear RAW" /><br />
+      <sub><strong>01 · 16-bit Linear Decode</strong><br />LibRaw 0.22.3 full latitude</sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/assets/v2/pipeline/step2_tone.jpg" width="100%" alt="Step 2 Linear Tone & WB" /><br />
+      <sub><strong>02 · Tone &amp; White Balance</strong><br />EV / Highlights / Shadows / WB</sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/assets/v2/pipeline/step4_film.jpg" width="100%" alt="Step 4 Film & Print Paper" /><br />
+      <sub><strong>03–04 · Chroma NR &amp; Film</strong><br />98.2% grain kept · Gold 200</sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/assets/v2/pipeline/step5_optics.jpg" width="100%" alt="Step 5 Optical Darkroom" /><br />
+      <sub><strong>05 · Optical Darkroom</strong><br />Halation · Bloom · Silver Grain</sub>
+    </td>
+  </tr>
+</table>
 
-![App interface and film selection](docs/images/hero_showcase.png)
+### Same Negative, Different Darkroom Print Papers (10 Built-in Papers)
 
-## Choose a stock and paper
-
-Try Portra 400 for portraits, CineStill 800T for night scenes or Tri-X 400 for monochrome street photography. Import a 3D `.cube` LUT with 2–65 samples per axis to use your own grade.
-
-![Print profile comparison using the same photo and stock](docs/images/print_papers_comparison.png)
-
-Compare the standard scan with nine print profiles. Keep the stock and exposure fixed to see how the paper changes contrast.
+<table>
+  <tr>
+    <td align="center" width="25%">
+      <img src="docs/assets/v2/shore_paper_std.jpg" width="100%" alt="Standard Scan" /><br />
+      <sub><strong>Standard Scan</strong></sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/assets/v2/shore_paper_matte.jpg" width="100%" alt="Fuji Deep Matte" /><br />
+      <sub><strong>Fuji Deep Matte</strong><br />Velvet lifted blacks</sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/assets/v2/shore_paper_2393.jpg" width="100%" alt="Kodak Vision 2393" /><br />
+      <sub><strong>Kodak Vision 2393</strong><br />High-contrast cinema print</sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/assets/v2/shore_paper_warm.jpg" width="100%" alt="Ilford Warmtone FB" /><br />
+      <sub><strong>Ilford Warmtone FB</strong><br />Warm baryta paper base</sub>
+    </td>
+  </tr>
+</table>
 
 <details>
-<summary>View the film canisters</summary>
+<summary>View 32 built-in 3D film canisters &amp; 13 Polaroid / film borders</summary>
+
+<br />
 
 ![Built-in film canisters](docs/images/canisters_gallery.png)
 
+![Representative borders from the 13-frame library](docs/images/frames_showcase.png)
+
 </details>
 
-Long-press a photo to select multiple originals. The delete action asks for confirmation with both photo and file counts. Paired RAW and JPEG files are removed together. Matching video files are retained. Refresh the current source after shooting. Read-only mounts can refuse deletion.
+---
 
-### Import from a phone, card or camera
+<a name="features"></a>
 
-| Source | How to open it |
-| --- | --- |
-| A photo already on your phone | Open a RAW file or JPEG through the system file picker. |
-| SD card in a USB reader | Grant USB access in Camera. Direct reading supports compatible FAT32 devices. If Android mounts the card itself, select its `DCIM` folder in the system picker. |
-| Camera connected by cable | The app can browse photos over PTP/MTP. Availability depends on the camera’s USB mode, phone and cable. A card reader is another option. |
+## Feature Highlights
 
-If you shoot RAW+JPEG pairs, enable the RAW preference in Profile. The editor uses a smaller preview while you compare looks and returns to the source file for full-resolution development on export.
+- **32 Film Emulsions + 10 Darkroom Print Papers + 11 Classic CCDs + Custom `.cube` LUTs**: Negative (17), Cinema (5), Slide (5), and B&W (5), plus 11 iconic CCD curves (Panasonic LX3, Canon IXUS 70 / G9, Sony T70, Ricoh GRD, Fuji F30, Leica M9, and more).
+- **Direct Camera & Card Reader RAW (LibRaw 0.22.3)**: Tested with Sony ARW, Canon CR2/CR3, Nikon NEF, Panasonic RW2 (including instant 3-stage `0x002E` preview), Leica DNG, Fuji RAF, Olympus ORF, and Pentax PEF; Android includes 64 KB fast header thumbnails and exFAT reader support.
+- **Natural Portrait Retouching & Grain-Preserving Chroma NR**: Local YuNet + MediaPipe detection for up to 16 faces, axis-aligned cheek/jaw refinement, OpenCV eye-safe bilateral smoothing, C² soft manual push liquify brush, and CIELAB multi-scale chroma denoise preserving 98.2% natural luminance grain.
+- **13 Authentic Borders with In-Frame Pan & Zoom**: Polaroid 600, Instax Wide, Polaroid Black, 35mm sprocket strip, 35mm E-6 slide mount, 120 6×6, Gallery EXIF, Darkroom Filed, Albumen Card, and custom transparent PNG frames.
+- **Star-Rating Triage & Cross-Device Recipe Codes**: Per-photo persistent settings, volume-key stepping on Android, full Lightroom shortcuts on Windows, and single-line **`CCDFILM1:...`** recipe tokens for instant mobile ↔ desktop sharing.
+- **Temporal-Grain Video Darkroom & Lossless Export**: Desktop `FFmpeg` + streaming C++ core (supports `.MP4 / .MOV / .AVI / .MTS` with per-frame temporal grain) and Android Jetpack Media3 GPU pipeline; export 24-bit lossless PNG or EXIF-preserving JPEG.
 
-### Work with light, grain and paper
+---
 
-Pick a stock for the base colour, then adjust exposure, warmth and tint. For a night scene, compare halation at the edges of signs and use bloom to soften bright areas. Grain amount and size have separate controls. With a monochrome stock, try a yellow, orange, red or green filter to change how colours separate into greys.
+<a name="desktop-mcp"></a>
 
-| Starting image | Stock and print profile to try | What to compare |
-| --- | --- | --- |
-| Window-light portrait | Portra 400 → Standard, then Portra Endura | Keep exposure fixed and compare skin tones and highlights. |
-| Street after dark | CineStill 800T → Vision 2383 | Watch the glow around signs and the separation in the shadows. |
-| Monochrome still life | Tri-X 400 → Ilford Warmtone FB | Follow the tones from paper white to shadow and check grain in the midtones. |
+## Desktop Studio & Built-in AI MCP Server
 
-## Single-photo adjustments
+The Windows x64 portable package bundles **`CCD-Film Studio`** (three-column darkroom, drag-and-drop, Lightroom shortcuts, star-sorted batch export) plus **`ccd-film-mcp.cmd`**, a stdio MCP server powered by **MCP Kotlin SDK 0.4.0** offering **16 tools, 7 resources, and 3 prompts** so AI assistants can inspect shoots, recommend stocks, and batch-render locally.
 
-Open **调节 (Adjust)** in the editor. Portrait retouching, basic adjustments and cropping work on the linear source before film development and grain. Dates and frames are composited afterwards. Single-photo and recipe exports follow the same order. Crop to the original aspect ratio, 1:1, 4:5, 3:2 or 16:9, drag to recompose, and pinch to zoom. With a frame selected the same gestures move the photo inside its aperture. Light and colour controls cover exposure, brightness, brilliance, contrast, saturation, vibrance, highlights, shadows, warmth and tint. Sharpening is under Details.
+```json
+{
+  "mcpServers": {
+    "ccd-film": {
+      "command": "D:\\LX3-MFilm\\deliverables\\Windows\\CCD-Film\\ccd-film-mcp.cmd",
+      "args": []
+    }
+  }
+}
+```
 
-Portrait controls detect one face on device for subtle smoothing and jaw slimming. A separate local waist adjustment has a manually positioned centre. All three effects start at zero. Check nearby lines and fabric patterns when increasing the strength. The frame picker also includes a portrait mount extracted from a nineteenth-century albumen print scan.
-
-## Frame and export
-
-**Finish a single print.** Open Frames to try a gallery border with EXIF, an instant-photo mount, Polaroid 600, a sprocket-edged 35mm strip or a slide mount. Drag and pinch to position the subject, then choose whether to include lettering or a date stamp.
-
-**Give a shoot a consistent look.** Select photos in the camera browser or export the whole set. Preview a sample and choose one stock, print profile, frame and date-stamp setting for the batch. Manual mode uses the default development adjustments. To reuse a complete edit, save a named recipe from the single-photo editor and select it in the batch sheet, where you can also rename it. Crop and frame offsets carry over. The app detects a new face per photo and reuses the manual waist position. The app reports how many images were saved. On Android 10 and later, you can name a subfolder under `Pictures/CCD-Film`.
-
-**Choose what travels with the picture.** JPEG quality ranges from 75 to 100. Preserving EXIF can copy GPS coordinates when the source contains them. To share a photo without its shooting location, turn off EXIF preservation before exporting. Writing the film name is a separate setting.
+---
 
 <a name="build"></a>
 
-## Build from source
+## Build from Source & Credits
 
-Install JDK 21, Gradle 8.9, Android SDK 35, NDK 28.2.13676358 and CMake 3.22.1. Run the following from the repository root on a fresh checkout. Skip the first command if the matching LibRaw source is already in place.
+Install JDK 21, Gradle 8.9, Android SDK 35, NDK 28.2.13676358, and CMake 3.22.1:
 
 ```sh
-git clone --depth 1 --branch 0.21.3 https://github.com/LibRaw/LibRaw.git app/src/main/cpp/third_party/LibRaw
-gradle assembleDebug
+git clone --depth 1 --branch 0.22.3 https://github.com/LibRaw/LibRaw.git app/src/main/cpp/third_party/LibRaw-0.22.3
+gradle :app:assembleDebug
 ```
 
-APK path `app/build/outputs/apk/debug/app-debug.apk`.
+Desktop build: see [desktop/README.md](desktop/README.md) (`gradle -p desktop bundle`).
 
-[Build workflow](.github/workflows/android-build.yml) · [Film engine](app/src/main/cpp/film_engine.cpp) · [Preset catalogue](app/src/main/java/com/lx3/mfilm/model/FilmModels.kt)
-
-The project declares GPL-3.0-or-later. For bundled colour tables and library licences, see [Third-party notices](THIRD_PARTY_NOTICES.md).
+- Licensed under **GPL-3.0-or-later**. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for bundled color tables and third-party libraries.
+- Built on **LibRaw 0.22.3, OpenCV, YuNet, MediaPipe, smol-cube, Jetpack Media3, Apache Commons Imaging, TwelveMonkeys, and MCP Kotlin SDK**.

@@ -15,6 +15,8 @@ import android.provider.MediaStore
 import androidx.exifinterface.media.ExifInterface
 import com.lx3.mfilm.model.AppPreferences
 import com.lx3.mfilm.model.DateStampFormat
+import com.lx3.mfilm.model.DiyFrameConfig
+import com.lx3.mfilm.model.ExportFormat
 import com.lx3.mfilm.model.FilmFrameStyle
 import java.io.File
 import java.io.FileOutputStream
@@ -23,7 +25,61 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
 
+data class ParsedPhotoMeta(
+    val cameraModel: String,
+    val exifSummary: String,
+    val dateText: String
+)
+
 object ExifExporter {
+
+    fun extractAllMeta(file: File?, format: DateStampFormat): ParsedPhotoMeta {
+        if (file == null || !file.exists()) return ParsedPhotoMeta("", "", "")
+        return runCatching {
+            val exif = ExifInterface(file.absolutePath)
+            val model = exif.getAttribute(ExifInterface.TAG_MODEL)?.trim().orEmpty()
+            val make = exif.getAttribute(ExifInterface.TAG_MAKE)?.trim().orEmpty()
+            val cam = when {
+                model.isNotEmpty() && make.isNotEmpty() && !model.startsWith(make, ignoreCase = true) -> "$make $model"
+                model.isNotEmpty() -> model
+                else -> make
+            }
+            val parts = mutableListOf<String>()
+            exif.getAttribute(ExifInterface.TAG_FOCAL_LENGTH)?.let { fl ->
+                val num = fl.substringBefore('/').toDoubleOrNull()
+                val den = fl.substringAfter('/', "1").toDoubleOrNull() ?: 1.0
+                if (num != null && den > 0.0) parts.add("${(num / den).toInt()}mm")
+            }
+            exif.getAttribute(ExifInterface.TAG_F_NUMBER)?.toDoubleOrNull()?.let { f ->
+                parts.add("f/${String.format(Locale.US, "%.1f", f).removeSuffix(".0")}")
+            }
+            exif.getAttribute(ExifInterface.TAG_EXPOSURE_TIME)?.toDoubleOrNull()?.let { et ->
+                if (et > 0.0 && et < 0.5) parts.add("1/${(1.0 / et).toInt()}s")
+                else if (et >= 0.5) parts.add("${String.format(Locale.US, "%.1f", et)}s")
+            }
+            exif.getAttribute(ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY)?.let { iso ->
+                parts.add("ISO $iso")
+            }
+            val rawDate = exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL)
+                ?: exif.getAttribute(ExifInterface.TAG_DATETIME)
+            val date = if (!rawDate.isNullOrBlank() && rawDate.length >= 10) {
+                val yy = rawDate.substring(2, 4)
+                val yyyy = rawDate.substring(0, 4)
+                val mm = rawDate.substring(5, 7)
+                val dd = rawDate.substring(8, 10)
+                if (format == DateStampFormat.FULL_DOT) "$yyyy.$mm.$dd" else "'$yy $mm $dd"
+            } else {
+                val cal = java.util.Calendar.getInstance().apply { timeInMillis = file.lastModified() }
+                val yyyy = cal.get(java.util.Calendar.YEAR)
+                val yy = yyyy % 100
+                val mm = cal.get(java.util.Calendar.MONTH) + 1
+                val dd = cal.get(java.util.Calendar.DAY_OF_MONTH)
+                if (format == DateStampFormat.FULL_DOT) String.format(Locale.US, "%04d.%02d.%02d", yyyy, mm, dd)
+                else String.format(Locale.US, "'%02d %02d %02d", yy, mm, dd)
+            }
+            ParsedPhotoMeta(cam, parts.joinToString(" · "), date)
+        }.getOrElse { ParsedPhotoMeta("", "", "") }
+    }
 
     private val PRESERVED_EXIF_TAGS = listOf(
         ExifInterface.TAG_MAKE,
@@ -175,11 +231,13 @@ object ExifExporter {
         frameCropOffsetX: Float = 0f,
         frameCropOffsetY: Float = 0f,
         frameCropZoom: Float = 1f,
+        diyFrame: DiyFrameConfig = DiyFrameConfig(),
         subFolder: String = ""
     ): Result<Uri> {
         return runCatching {
             val safeFilm = filmName.replace(Regex("[^A-Za-z0-9_\\-]"), "_")
-            val displayName = "${baseName}_${safeFilm}_${System.currentTimeMillis() % 100000}.jpg"
+            val isPng = prefs.exportFormat == ExportFormat.PNG
+            val displayName = "${baseName}_${safeFilm}_${System.currentTimeMillis() % 100000}.${prefs.exportFormat.extension}"
             val dateText = extractCaptureDateText(sourceFile, prefs.dateStampFormat)
 
             if (dateStampEnabled) {
@@ -197,7 +255,8 @@ object ExifExporter {
                     showWatermark = showFrameWatermark,
                     cropOffsetX = frameCropOffsetX,
                     cropOffsetY = frameCropOffsetY,
-                    cropZoom = frameCropZoom
+                    cropZoom = frameCropZoom,
+                    diyFrame = diyFrame
                 )
                 FrameRenderer.applyFrame(context, bitmap, frameStyle, meta)
             } else {
@@ -206,35 +265,43 @@ object ExifExporter {
 
             val tmpFile = File(context.cacheDir, "export_$displayName")
             try {
-                val quality = prefs.jpegQuality.coerceIn(75, 100)
-                FileOutputStream(tmpFile).use { fos ->
-                    if (!framedBitmap.compress(Bitmap.CompressFormat.JPEG, quality, fos)) {
-                        throw IllegalStateException("JPEG 编码失败")
+                if (isPng) {
+                    FileOutputStream(tmpFile).use { fos ->
+                        if (!framedBitmap.compress(Bitmap.CompressFormat.PNG, 100, fos)) {
+                            throw IllegalStateException("PNG 编码失败")
+                        }
                     }
-                }
+                } else {
+                    val quality = prefs.jpegQuality.coerceIn(75, 100)
+                    FileOutputStream(tmpFile).use { fos ->
+                        if (!framedBitmap.compress(Bitmap.CompressFormat.JPEG, quality, fos)) {
+                            throw IllegalStateException("JPEG 编码失败")
+                        }
+                    }
 
-                if (prefs.exportExif || prefs.writeFilmTag) {
-                    runCatching {
-                        val dstExif = ExifInterface(tmpFile.absolutePath)
-                        if (prefs.exportExif && sourceFile != null && sourceFile.exists()) {
-                            val srcExif = ExifInterface(sourceFile.absolutePath)
-                            for (tag in PRESERVED_EXIF_TAGS) {
-                                val v = srcExif.getAttribute(tag)
-                                if (v != null) dstExif.setAttribute(tag, v)
+                    if (prefs.exportExif || prefs.writeFilmTag) {
+                        runCatching {
+                            val dstExif = ExifInterface(tmpFile.absolutePath)
+                            if (prefs.exportExif && sourceFile != null && sourceFile.exists()) {
+                                val srcExif = ExifInterface(sourceFile.absolutePath)
+                                for (tag in PRESERVED_EXIF_TAGS) {
+                                    val v = srcExif.getAttribute(tag)
+                                    if (v != null) dstExif.setAttribute(tag, v)
+                                }
                             }
+                            dstExif.setAttribute(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL.toString())
+                            if (prefs.writeFilmTag) {
+                                dstExif.setAttribute(ExifInterface.TAG_SOFTWARE, "CCD-Film ($filmName)")
+                                dstExif.setAttribute(ExifInterface.TAG_USER_COMMENT, "Developed with CCD-Film: $filmName")
+                            }
+                            dstExif.saveAttributes()
                         }
-                        dstExif.setAttribute(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL.toString())
-                        if (prefs.writeFilmTag) {
-                            dstExif.setAttribute(ExifInterface.TAG_SOFTWARE, "CCD-Film ($filmName)")
-                            dstExif.setAttribute(ExifInterface.TAG_USER_COMMENT, "Developed with CCD-Film: $filmName")
-                        }
-                        dstExif.saveAttributes()
                     }
                 }
 
                 val values = ContentValues().apply {
                     put(MediaStore.Images.Media.DISPLAY_NAME, displayName)
-                    put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                    put(MediaStore.Images.Media.MIME_TYPE, prefs.exportFormat.mimeType)
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                         val cleanSub = subFolder.trim()
                             .replace(Regex("[\\\\/:*?\"<>|]"), "_")

@@ -6,14 +6,17 @@ import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
 import android.os.Build
 import android.os.Bundle
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.lifecycle.lifecycleScope
 import com.lx3.mfilm.ui.DarkroomApp
 import com.lx3.mfilm.ui.MainViewModel
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
@@ -35,11 +38,45 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val pickDiyFramePngLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.importDiyFramePng(uri)
+        }
+    }
+
+    private val pickVideoLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.openVideoUri(uri)
+        }
+    }
+
     private val pickCubeLutLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
             viewModel.importCubeLut(uri)
+        }
+    }
+
+    private val pickRecipeFileLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            val text = runCatching {
+                contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+            }.getOrNull()
+            if (text.isNullOrBlank()) {
+                viewModel.showToast("无法读取配方文件")
+            } else {
+                lifecycleScope.launch {
+                    val err = viewModel.importRecipeText(text)
+                    if (err != null) viewModel.showToast("导入失败：$err")
+                }
+            }
         }
     }
 
@@ -68,14 +105,50 @@ class MainActivity : ComponentActivity() {
                 onPickFramePhoto = {
                     pickFramePhotoLauncher.launch(arrayOf("image/*", "application/octet-stream", "*/*"))
                 },
+                onImportDiyFramePng = {
+                    pickDiyFramePngLauncher.launch(arrayOf("image/png", "image/*"))
+                },
+                onPickVideo = {
+                    pickVideoLauncher.launch(arrayOf("video/*"))
+                },
                 onPickCameraFolder = {
-                    pickCameraFolderLauncher.launch(null)
+                    // Start on the removable volume when Android has already mounted the camera.
+                    val initialDirectory = runCatching {
+                        val card = getSystemService(android.os.storage.StorageManager::class.java)
+                            .storageVolumes.singleOrNull { it.isRemovable &&
+                                it.state in setOf(android.os.Environment.MEDIA_MOUNTED, android.os.Environment.MEDIA_MOUNTED_READ_ONLY) }
+                        card?.uuid?.let { android.provider.DocumentsContract.buildDocumentUri(
+                            "com.android.externalstorage.documents", "$it:DCIM") }
+                    }.getOrNull()
+                    pickCameraFolderLauncher.launch(initialDirectory)
                 },
                 onImportCubeLut = {
                     pickCubeLutLauncher.launch(arrayOf("*/*"))
+                },
+                onShareRecipeText = { name, shareCode ->
+                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_SUBJECT, "CCD-Film 配方：$name")
+                        putExtra(Intent.EXTRA_TEXT, "CCD-Film 胶片配方「$name」\n\n$shareCode")
+                    }
+                    startActivity(Intent.createChooser(sendIntent, "分享配方"))
+                },
+                onImportRecipeFile = {
+                    pickRecipeFileLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
                 }
             )
         }
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        val inEditor = viewModel.editorState.value.activePhoto != null && viewModel.editorState.value.totalCameraPhotos > 1
+        if (inEditor && viewModel.preferences.value.volumeKeyNavigate) {
+            when (keyCode) {
+                KeyEvent.KEYCODE_VOLUME_DOWN -> { viewModel.navigatePhoto(1); return true }
+                KeyEvent.KEYCODE_VOLUME_UP -> { viewModel.navigatePhoto(-1); return true }
+            }
+        }
+        return super.onKeyDown(keyCode, event)
     }
 
     override fun onNewIntent(intent: Intent) {

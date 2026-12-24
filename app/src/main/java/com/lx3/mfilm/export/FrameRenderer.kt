@@ -9,11 +9,16 @@ import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
+import com.lx3.mfilm.model.DiyFrameAspect
+import com.lx3.mfilm.model.DiyFrameBackdrop
+import com.lx3.mfilm.model.DiyFrameConfig
 import com.lx3.mfilm.model.FilmFrameStyle
 import org.json.JSONObject
+import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.random.Random
 
 data class FrameMetadata(
     val cameraModel: String = "",
@@ -25,7 +30,8 @@ data class FrameMetadata(
     val showWatermark: Boolean = true,
     val cropOffsetX: Float = 0f, // -1f..1f normalized pan inside aperture
     val cropOffsetY: Float = 0f, // -1f..1f normalized pan inside aperture
-    val cropZoom: Float = 1f     // 1f..2.5f zoom inside aperture
+    val cropZoom: Float = 1f,    // 1f..2.5f zoom inside aperture
+    val diyFrame: DiyFrameConfig = DiyFrameConfig()
 )
 
 private data class ScannedFrameAsset(
@@ -79,7 +85,9 @@ object FrameRenderer {
         meta: FrameMetadata
     ): Bitmap {
         return when (style) {
-            FilmFrameStyle.ALBUMEN_CARD -> renderScannedOverlay(context,src,"albumen_card",meta,false,false)
+            FilmFrameStyle.ALBUMEN_CARD -> renderScannedOverlay(
+                context, src, "albumen_card", meta, supportsChinCaption = true, darkBackdrop = false
+            )
             FilmFrameStyle.NONE -> src
             FilmFrameStyle.GALLERY_EXIF -> renderGalleryExif(src, meta)
             FilmFrameStyle.POLAROID_600 -> renderScannedOverlay(
@@ -94,6 +102,23 @@ object FrameRenderer {
             FilmFrameStyle.SLIDE_MOUNT -> renderScannedOverlay(
                 context, src, "slide_mount", meta, supportsChinCaption = true, darkBackdrop = true
             )
+            FilmFrameStyle.POLAROID_BLACK -> renderProceduralInstant(src, meta, dark = true, wide = false)
+            FilmFrameStyle.INSTAX_WIDE -> renderProceduralInstant(src, meta, dark = false, wide = true)
+            FilmFrameStyle.FILM_120_6X6 -> renderFilm120(src, meta)
+            FilmFrameStyle.DARKROOM_FILED -> renderDarkroomFiled(src, meta)
+            FilmFrameStyle.BLUR_GLASS -> renderDiyFrame(
+                src, meta.copy(
+                    diyFrame = DiyFrameConfig(
+                        backdrop = DiyFrameBackdrop.BLUR_PHOTO,
+                        aspect = DiyFrameAspect.ORIGINAL,
+                        paddingFraction = 0.085f,
+                        bottomBoost = 0.08f,
+                        cornerRadiusFraction = 0.025f,
+                        showShadow = true
+                    )
+                )
+            )
+            FilmFrameStyle.DIY_CUSTOM -> renderDiyFrame(src, meta)
         }
     }
 
@@ -166,9 +191,14 @@ object FrameRenderer {
                 }
                 if (caption.isNotBlank()) {
                     val isSlide = assetName == "slide_mount"
+                    val isAlbumen = assetName == "albumen_card"
                     val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         color = if (isSlide) Color.argb(175, 52, 48, 42) else Color.argb(185, 62, 57, 50)
-                        textSize = (chinH * if (isSlide) 0.14f else 0.16f).coerceIn(12f, 52f)
+                        textSize = (chinH * when {
+                            isAlbumen -> 0.24f
+                            isSlide -> 0.14f
+                            else -> 0.16f
+                        }).coerceIn(12f, 52f)
                         typeface = if (isSlide) Typeface.MONOSPACE else Typeface.create(Typeface.SERIF, Typeface.ITALIC)
                         textAlign = Paint.Align.CENTER
                         letterSpacing = 0.06f
@@ -293,6 +323,328 @@ object FrameRenderer {
             }
         }
 
+        return out
+    }
+
+    private fun sampleDominantTint(src: Bitmap): Int {
+        var rSum = 0L; var gSum = 0L; var bSum = 0L; var n = 0L
+        val stepX = (src.width / 24).coerceAtLeast(1)
+        val stepY = (src.height / 24).coerceAtLeast(1)
+        var y = 0
+        while (y < src.height) {
+            var x = 0
+            while (x < src.width) {
+                val px = src.getPixel(x, y)
+                rSum += Color.red(px); gSum += Color.green(px); bSum += Color.blue(px); n++
+                x += stepX
+            }
+            y += stepY
+        }
+        if (n == 0L) return Color.rgb(242, 238, 230)
+        // Soft desaturated pastel tint derived from photo dominant hue
+        val r = ((rSum / n) * 0.24f + 240f * 0.76f).roundToInt().coerceIn(0, 255)
+        val g = ((gSum / n) * 0.24f + 238f * 0.76f).roundToInt().coerceIn(0, 255)
+        val b = ((bSum / n) * 0.24f + 232f * 0.76f).roundToInt().coerceIn(0, 255)
+        return Color.rgb(r, g, b)
+    }
+
+    private fun createBlurredBackdrop(src: Bitmap, outW: Int, outH: Int): Bitmap {
+        val smallW = 48
+        val smallH = (48f * outH / outW.coerceAtLeast(1)).roundToInt().coerceIn(24, 96)
+        val tiny = Bitmap.createScaledBitmap(src, smallW, smallH, true)
+        val soft = Bitmap.createScaledBitmap(tiny, (smallW / 2).coerceAtLeast(12), (smallH / 2).coerceAtLeast(12), true)
+        tiny.recycle()
+        val full = Bitmap.createScaledBitmap(soft, outW, outH, true)
+        soft.recycle()
+        return full
+    }
+
+    private fun renderProceduralInstant(src: Bitmap, meta: FrameMetadata, dark: Boolean, wide: Boolean): Bitmap {
+        val winW = src.width.coerceIn(720, 2600)
+        val winH = if (wide) (winW * 0.625f).roundToInt() else winW
+        val sidePad = (winW * 0.085f).roundToInt().coerceAtLeast(24)
+        val topPad = sidePad
+        val bottomPad = (winH * if (wide) 0.26f else 0.29f).roundToInt().coerceAtLeast(64)
+        val outW = winW + sidePad * 2
+        val outH = winH + topPad + bottomPad
+
+        val out = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+        val c = Canvas(out)
+        c.drawColor(if (dark) Color.rgb(22, 21, 20) else Color.rgb(246, 243, 236))
+
+        val dstRect = RectF(sidePad.toFloat(), topPad.toFloat(), (sidePad + winW).toFloat(), (topPad + winH).toFloat())
+        val srcRect = computePannedCropRect(src.width, src.height, dstRect.width(), dstRect.height(), meta.cropOffsetX, meta.cropOffsetY, meta.cropZoom)
+        c.drawBitmap(src, srcRect, dstRect, Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
+
+        val insetPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = (outW * 0.002f).coerceAtLeast(1.5f)
+            color = if (dark) Color.argb(65, 255, 255, 255) else Color.argb(48, 40, 35, 28)
+        }
+        c.drawRect(dstRect, insetPaint)
+
+        if (meta.showWatermark) {
+            val caption = meta.customCaption.ifBlank {
+                listOf(meta.filmName.ifBlank { meta.filmCode }, meta.dateText).filter { it.isNotBlank() }.joinToString("  ·  ")
+            }
+            if (caption.isNotBlank()) {
+                val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = if (dark) Color.argb(215, 224, 212, 188) else Color.argb(185, 62, 57, 50)
+                    textSize = (bottomPad * 0.19f).coerceIn(14f, 52f)
+                    typeface = Typeface.create(Typeface.SERIF, Typeface.ITALIC)
+                    textAlign = Paint.Align.CENTER
+                    letterSpacing = 0.05f
+                }
+                c.drawText(caption, outW / 2f, topPad + winH + bottomPad * 0.56f, tp)
+            }
+        }
+        return out
+    }
+
+    private fun renderFilm120(src: Bitmap, meta: FrameMetadata): Bitmap {
+        val winSide = src.width.coerceIn(720, 2600)
+        val padSide = (winSide * 0.08f).roundToInt().coerceAtLeast(24)
+        val padVert = (winSide * 0.135f).roundToInt().coerceAtLeast(48)
+        val outW = winSide + padSide * 2
+        val outH = winSide + padVert * 2
+        val out = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+        val c = Canvas(out)
+        c.drawColor(Color.rgb(12, 12, 11))
+
+        val dstRect = RectF(padSide.toFloat(), padVert.toFloat(), (padSide + winSide).toFloat(), (padVert + winSide).toFloat())
+        val srcRect = computePannedCropRect(src.width, src.height, dstRect.width(), dstRect.height(), meta.cropOffsetX, meta.cropOffsetY, meta.cropZoom)
+        c.drawBitmap(src, srcRect, dstRect, Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
+
+        // Classic Hasselblad A12 dual left V-notches
+        val notchPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(12, 12, 11) }
+        val ns = (winSide * 0.012f).coerceAtLeast(4f)
+        for (ny in listOf(padVert + winSide * 0.24f, padVert + winSide * 0.76f)) {
+            val path = android.graphics.Path().apply {
+                moveTo(padSide.toFloat(), ny - ns)
+                lineTo(padSide + ns * 1.15f, ny)
+                lineTo(padSide.toFloat(), ny + ns)
+                close()
+            }
+            c.drawPath(path, notchPaint)
+        }
+
+        // Amber-gold 120 film rebate markings along top & bottom edges
+        val rebatePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(215, 232, 168, 66)
+            textSize = (padVert * 0.24f).coerceIn(12f, 36f)
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            letterSpacing = 0.12f
+        }
+        val stockCode = meta.filmCode.ifBlank { "PORTRA 400" }.uppercase()
+        c.drawText("120   $stockCode   SAFETY FILM", padSide.toFloat(), padVert * 0.60f, rebatePaint)
+        rebatePaint.textAlign = Paint.Align.RIGHT
+        c.drawText("▶  6  6A", (outW - padSide).toFloat(), padVert * 0.60f, rebatePaint)
+
+        rebatePaint.textAlign = Paint.Align.LEFT
+        val bottomText = meta.customCaption.ifBlank {
+            listOf(meta.cameraModel.ifBlank { "6×6 MEDIUM FORMAT" }, meta.dateText).filter { it.isNotBlank() }.joinToString("  ·  ")
+        }
+        c.drawText(bottomText.uppercase(), padSide.toFloat(), padVert + winSide + padVert * 0.62f, rebatePaint)
+        return out
+    }
+
+    private fun renderDarkroomFiled(src: Bitmap, meta: FrameMetadata): Bitmap {
+        val w = src.width
+        val h = src.height
+        val shortSide = min(w, h).toFloat()
+        val blackBorder = (shortSide * 0.036f).roundToInt().coerceAtLeast(12)
+        val paperMat = (shortSide * 0.055f).roundToInt().coerceAtLeast(20)
+        val outW = w + (blackBorder + paperMat) * 2
+        val outH = h + (blackBorder + paperMat) * 2
+        val out = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+        val c = Canvas(out)
+        c.drawColor(Color.rgb(245, 242, 234))
+
+        val blackRect = RectF(paperMat.toFloat(), paperMat.toFloat(), (outW - paperMat).toFloat(), (outH - paperMat).toFloat())
+        val blackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(15, 14, 13) }
+        c.drawRect(blackRect, blackPaint)
+
+        // Subtle organic rough filed-carrier edge jitter
+        val rng = Random(w * 31 + h * 17)
+        val jagMax = (blackBorder * 0.18f).coerceAtLeast(2f)
+        val step = (shortSide * 0.014f).coerceAtLeast(6f)
+        var x = blackRect.left
+        while (x < blackRect.right) {
+            c.drawRect(x, blackRect.top - rng.nextFloat() * jagMax, x + step, blackRect.top + jagMax, blackPaint)
+            c.drawRect(x, blackRect.bottom - jagMax, x + step, blackRect.bottom + rng.nextFloat() * jagMax, blackPaint)
+            x += step
+        }
+        var y = blackRect.top
+        while (y < blackRect.bottom) {
+            c.drawRect(blackRect.left - rng.nextFloat() * jagMax, y, blackRect.left + jagMax, y + step, blackPaint)
+            c.drawRect(blackRect.right - jagMax, y, blackRect.right + rng.nextFloat() * jagMax, y + step, blackPaint)
+            y += step
+        }
+
+        val imgRect = RectF(
+            (paperMat + blackBorder).toFloat(),
+            (paperMat + blackBorder).toFloat(),
+            (outW - paperMat - blackBorder).toFloat(),
+            (outH - paperMat - blackBorder).toFloat()
+        )
+        val srcRect = computePannedCropRect(w, h, imgRect.width(), imgRect.height(), meta.cropOffsetX, meta.cropOffsetY, meta.cropZoom)
+        c.drawBitmap(src, srcRect, imgRect, Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
+        return out
+    }
+
+    private fun detectTransparentWindow(overlay: Bitmap): FloatArray {
+        val w = overlay.width
+        val h = overlay.height
+        val step = (min(w, h) / 160).coerceAtLeast(1)
+        var minX = w; var minY = h; var maxX = 0; var maxY = 0
+        var found = false
+        var y = 0
+        while (y < h) {
+            var x = 0
+            while (x < w) {
+                if (Color.alpha(overlay.getPixel(x, y)) < 32) {
+                    if (x < minX) minX = x
+                    if (y < minY) minY = y
+                    if (x > maxX) maxX = x
+                    if (y > maxY) maxY = y
+                    found = true
+                }
+                x += step
+            }
+            y += step
+        }
+        return if (found && maxX > minX + w / 10 && maxY > minY + h / 10) {
+            floatArrayOf(minX.toFloat() / w, minY.toFloat() / h, maxX.toFloat() / w, maxY.toFloat() / h)
+        } else {
+            floatArrayOf(0.08f, 0.08f, 0.92f, 0.82f)
+        }
+    }
+
+    private fun renderDiyFrame(src: Bitmap, meta: FrameMetadata): Bitmap {
+        val cfg = meta.diyFrame
+        // Custom user-imported transparent PNG frame mode
+        val pngPath = cfg.customPngPath
+        if (!pngPath.isNullOrBlank() && File(pngPath).isFile) {
+            val ov = runCatching { BitmapFactory.decodeFile(pngPath) }.getOrNull()
+            if (ov != null) {
+                val win = detectTransparentWindow(ov)
+                val winFracW = (win[2] - win[0]).coerceAtLeast(0.2f)
+                val targetWinW = src.width.toFloat().coerceAtMost(3200f)
+                val scale = (targetWinW / (ov.width * winFracW)).coerceIn(0.45f, 3.2f)
+                var outW = (ov.width * scale).roundToInt().coerceAtLeast(600)
+                var outH = (ov.height * scale).roundToInt().coerceAtLeast(600)
+                val maxSide = maxOf(outW, outH)
+                if (maxSide > 4200) {
+                    val down = 4200f / maxSide
+                    outW = (outW * down).roundToInt()
+                    outH = (outH * down).roundToInt()
+                }
+                val out = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+                val c = Canvas(out)
+                c.drawColor(Color.rgb(245, 242, 236))
+                val dstRect = RectF(win[0] * outW - 2f, win[1] * outH - 2f, win[2] * outW + 2f, win[3] * outH + 2f)
+                val srcRect = computePannedCropRect(src.width, src.height, dstRect.width(), dstRect.height(), meta.cropOffsetX, meta.cropOffsetY, meta.cropZoom)
+                c.drawBitmap(src, srcRect, dstRect, Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
+                c.drawBitmap(ov, null, RectF(0f, 0f, outW.toFloat(), outH.toFloat()), Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
+                ov.recycle()
+                return out
+            }
+        }
+
+        val w = src.width
+        val h = src.height
+        val shortSide = min(w, h).toFloat()
+        val pad = (shortSide * cfg.paddingFraction.coerceIn(0.02f, 0.18f)).roundToInt().coerceAtLeast(16)
+        val extraBottom = if (meta.showWatermark) (shortSide * cfg.bottomBoost.coerceIn(0f, 0.22f)).roundToInt() else 0
+
+        var outW = w + pad * 2
+        var outH = h + pad * 2 + extraBottom
+        if (cfg.aspect.ratio > 0f) {
+            val targetRatio = cfg.aspect.ratio
+            val curRatio = outW.toFloat() / outH.toFloat()
+            if (curRatio > targetRatio) {
+                outH = (outW / targetRatio).roundToInt()
+            } else {
+                outW = (outH * targetRatio).roundToInt()
+            }
+        }
+
+        val out = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+        val c = Canvas(out)
+        val darkText: Boolean
+        when (cfg.backdrop) {
+            DiyFrameBackdrop.WARM_PAPER -> { c.drawColor(Color.rgb(248, 245, 238)); darkText = true }
+            DiyFrameBackdrop.PURE_WHITE -> { c.drawColor(Color.WHITE); darkText = true }
+            DiyFrameBackdrop.CHARCOAL -> { c.drawColor(Color.rgb(20, 19, 18)); darkText = false }
+            DiyFrameBackdrop.DOMINANT_TINT -> { c.drawColor(sampleDominantTint(src)); darkText = true }
+            DiyFrameBackdrop.BLUR_PHOTO -> {
+                val bg = createBlurredBackdrop(src, outW, outH)
+                c.drawBitmap(bg, 0f, 0f, Paint(Paint.FILTER_BITMAP_FLAG))
+                bg.recycle()
+                c.drawColor(Color.argb(90, 10, 10, 10))
+                darkText = false
+            }
+        }
+
+        val availW = (outW - pad * 2).coerceAtLeast(100)
+        val availH = (outH - pad * 2 - extraBottom).coerceAtLeast(100)
+        val fitScale = min(availW.toFloat() / w, availH.toFloat() / h)
+        val drawW = w * fitScale
+        val drawH = h * fitScale
+        val left = (outW - drawW) / 2f
+        val top = pad + (availH - drawH) / 2f
+        val imgRect = RectF(left, top, left + drawW, top + drawH)
+        val radius = min(drawW, drawH) * cfg.cornerRadiusFraction.coerceIn(0f, 0.08f)
+
+        if (cfg.showShadow) {
+            val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(if (darkText) 36 else 95, 0, 0, 0)
+            }
+            val off = (shortSide * 0.012f).coerceIn(4f, 22f)
+            c.drawRoundRect(RectF(imgRect.left + off * 0.4f, imgRect.top + off, imgRect.right + off * 0.4f, imgRect.bottom + off), radius, radius, shadowPaint)
+        }
+
+        val srcRect = computePannedCropRect(w, h, imgRect.width(), imgRect.height(), meta.cropOffsetX, meta.cropOffsetY, meta.cropZoom)
+        c.save()
+        if (radius > 0.5f) {
+            val clipPath = android.graphics.Path().apply { addRoundRect(imgRect, radius, radius, android.graphics.Path.Direction.CW) }
+            c.clipPath(clipPath)
+        }
+        c.drawBitmap(src, srcRect, imgRect, Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
+        c.restore()
+
+        if (meta.showWatermark) {
+            val footerTop = imgRect.bottom
+            val footerH = (outH - footerTop).coerceAtLeast(36f)
+            val centerY = footerTop + footerH * 0.54f
+            val titleSize = (footerH * 0.23f).coerceIn(13f, 56f)
+            val subSize = (footerH * 0.16f).coerceIn(10f, 38f)
+
+            val primaryColor = if (darkText) Color.rgb(28, 27, 25) else Color.rgb(242, 239, 233)
+            val secondaryColor = if (darkText) Color.rgb(115, 110, 102) else Color.argb(200, 210, 205, 196)
+
+            val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = primaryColor; textSize = titleSize
+                typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD); letterSpacing = 0.04f
+            }
+            val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = secondaryColor; textSize = subSize; typeface = Typeface.MONOSPACE
+            }
+
+            val leftTitle = meta.customCaption.ifBlank {
+                if (cfg.showCamera) meta.cameraModel.ifBlank { "CCD-Film" } else ""
+            }
+            val leftSub = if (cfg.showFilm) meta.filmName.ifBlank { meta.filmCode }.uppercase() else ""
+            val rightTop = if (cfg.showExif) meta.exifSummary else ""
+            val rightSub = if (cfg.showDate) meta.dateText else ""
+
+            if (leftTitle.isNotBlank()) c.drawText(leftTitle, imgRect.left, centerY - subSize * 0.12f, titlePaint)
+            if (leftSub.isNotBlank()) c.drawText(leftSub, imgRect.left, centerY + subSize * 1.18f, subPaint)
+
+            val rightPaint = Paint(subPaint).apply { textAlign = Paint.Align.RIGHT }
+            if (rightTop.isNotBlank()) c.drawText(rightTop, imgRect.right, centerY - subSize * 0.12f, rightPaint)
+            if (rightSub.isNotBlank()) c.drawText(rightSub, imgRect.right, centerY + subSize * 1.18f, rightPaint)
+        }
         return out
     }
 }

@@ -32,19 +32,29 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lx3.mfilm.ai.AiConfig
 import com.lx3.mfilm.model.AppPreferences
+import com.lx3.mfilm.ui.components.AiConfigCard
 import com.lx3.mfilm.model.DateStampFormat
+import com.lx3.mfilm.model.ExportFormat
 import com.lx3.mfilm.model.FilmStock
 import com.lx3.mfilm.model.PrintPaperProfile
+import com.lx3.mfilm.settings.FilmRecipe
 import com.lx3.mfilm.ui.components.FilmCanisterPhoto
 import com.lx3.mfilm.ui.theme.DarkroomColors
 
@@ -52,16 +62,39 @@ import com.lx3.mfilm.ui.theme.DarkroomColors
 fun ProfileTabScreen(
     preferences: AppPreferences,
     filmStocks: List<FilmStock>,
+    recipes: List<FilmRecipe>,
     cacheSizeBytes: Long,
     onToggleFavoriteFilm: (String) -> Unit,
     onToggleFavoritePaper: (PrintPaperProfile) -> Unit,
+    onDeleteRecipe: (String) -> Unit,
+    onShareRecipe: (FilmRecipe) -> Unit = {},
+    onGetRecipeShareCode: (FilmRecipe) -> String = { "" },
+    onImportRecipeText: suspend (String) -> String? = { null },
+    onImportRecipeFile: () -> Unit = {},
     onImportCubeLut: () -> Unit,
     onUpdatePreferences: ((AppPreferences) -> AppPreferences) -> Unit,
-    onClearCache: () -> Unit
+    onClearCache: () -> Unit,
+    aiConfig: AiConfig = AiConfig(),
+    onUpdateAiConfig: ((AiConfig) -> AiConfig) -> Unit = {},
+    onTestAiConnection: suspend (AiConfig) -> Result<String> = { Result.failure(IllegalStateException("未接入")) },
+    mcpConfigJson: String? = null
 ) {
     val favFilms = filmStocks.filter { it.key in preferences.favoriteFilmKeys }
     val favPapers = PrintPaperProfile.entries.filter { it.name in preferences.favoritePaperNames }
     val customLuts = filmStocks.filter { it.isCustom }
+    val clipboard = LocalClipboardManager.current
+    var showImportRecipeDialog by remember { mutableStateOf(false) }
+    var recipeShareNotice by remember { mutableStateOf<String?>(null) }
+    if (showImportRecipeDialog) {
+        RecipeImportDialog(
+            onImportText = onImportRecipeText,
+            onPickFile = {
+                showImportRecipeDialog = false
+                onImportRecipeFile()
+            },
+            onDismiss = { showImportRecipeDialog = false }
+        )
+    }
 
     Column(
         modifier = Modifier
@@ -219,6 +252,104 @@ fun ProfileTabScreen(
 
         Spacer(Modifier.height(18.dp))
 
+        // 2.5 Saved Film Recipes
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "已保存配方",
+                color = DarkroomColors.TextPrimary,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = "导入分享码",
+                color = DarkroomColors.AmberAccent,
+                fontSize = 12.sp,
+                modifier = Modifier
+                    .clickable { showImportRecipeDialog = true }
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+            )
+        }
+        recipeShareNotice?.let {
+            Text(
+                text = it,
+                color = DarkroomColors.AmberAccent,
+                fontSize = 11.sp,
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 2.dp)
+            )
+        }
+        if (recipes.isEmpty()) {
+            EmptyCollectionHint("在修图页点「配方」保存常用暗房参数，可一键套用或生成分享码发给朋友/电脑端")
+        } else {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 18.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(recipes, key = { it.id }) { recipe ->
+                    val filmLabel = recipe.filmName
+                        ?: filmStocks.firstOrNull { it.index == recipe.settings.filmIndex }?.shortName
+                        ?: "胶卷"
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = DarkroomColors.BgSurface,
+                        border = BorderStroke(1.dp, DarkroomColors.BorderHairline)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Column {
+                                Text(
+                                    text = recipe.name,
+                                    color = DarkroomColors.TextPrimary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Text(
+                                    text = "$filmLabel · ${recipe.settings.printPaper.shortLabel}",
+                                    color = DarkroomColors.TextMuted,
+                                    fontSize = 10.sp
+                                )
+                            }
+                            Text(
+                                text = "分享",
+                                color = DarkroomColors.AmberAccent,
+                                fontSize = 11.sp,
+                                modifier = Modifier
+                                    .clickable {
+                                        clipboard.setText(AnnotatedString(onGetRecipeShareCode(recipe)))
+                                        onShareRecipe(recipe)
+                                        recipeShareNotice = "已复制「${recipe.name}」口令并打开分享"
+                                    }
+                                    .padding(horizontal = 4.dp, vertical = 4.dp)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clickable { onDeleteRecipe(recipe.id) },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.DeleteOutline,
+                                    contentDescription = "删除配方",
+                                    tint = DarkroomColors.TextMuted,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(18.dp))
+
         // 3. Custom .cube 3D-LUT Library
         SectionTitle(title = "自定义 LUT", count = if (customLuts.isEmpty()) "支持 .cube" else "${customLuts.size} 个")
         Surface(
@@ -265,6 +396,16 @@ fun ProfileTabScreen(
 
         Spacer(Modifier.height(18.dp))
 
+        // 3.5 AI Darkroom Assistant (DeepSeek API)
+        SectionTitle(title = "AI 暗房助手（DeepSeek）", count = if (aiConfig.isConfigured) "已配置" else "未配置")
+        AiConfigCard(
+            config = aiConfig,
+            onUpdateConfig = onUpdateAiConfig,
+            onTestConnection = onTestAiConnection
+        )
+
+        Spacer(Modifier.height(18.dp))
+
         // 4. Export & Privacy Settings
         SectionTitle(title = "导出与设置", count = "")
         Surface(
@@ -306,6 +447,22 @@ fun ProfileTabScreen(
                     checked = preferences.defaultDateStamp,
                     onCheckedChange = { checked -> onUpdatePreferences { it.copy(defaultDateStamp = checked) } }
                 )
+                SettingDivider()
+
+                SettingSwitchRow(
+                    title = "打星后自动跳下一张",
+                    subtitle = "单手初筛大批量照片时打 1–4 星自动翻页",
+                    checked = preferences.autoAdvanceOnRate,
+                    onCheckedChange = { checked -> onUpdatePreferences { it.copy(autoAdvanceOnRate = checked) } }
+                )
+                SettingDivider()
+
+                SettingSwitchRow(
+                    title = "音量键切上/下一张",
+                    subtitle = "修图页按手机音量上下键快速切换照片",
+                    checked = preferences.volumeKeyNavigate,
+                    onCheckedChange = { checked -> onUpdatePreferences { it.copy(volumeKeyNavigate = checked) } }
+                )
 
                 // Date format segmented choice
                 Row(
@@ -346,22 +503,22 @@ fun ProfileTabScreen(
                 }
                 SettingDivider()
 
-                // JPEG quality row
+                // Export format selector
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "JPEG 画质",
+                        text = "导出格式",
                         color = DarkroomColors.TextPrimary,
                         fontSize = 13.sp,
                         modifier = Modifier.weight(1f)
                     )
-                    listOf(85, 92, 95, 100).forEach { q ->
-                        val active = preferences.jpegQuality == q
+                    ExportFormat.entries.forEach { fmt ->
+                        val active = preferences.exportFormat == fmt
                         Surface(
                             shape = RoundedCornerShape(8.dp),
                             color = if (active) DarkroomColors.AmberDim else DarkroomColors.BgRaised,
@@ -370,18 +527,63 @@ fun ProfileTabScreen(
                                 if (active) DarkroomColors.AmberAccent else DarkroomColors.BorderHairline
                             ),
                             modifier = Modifier.clickable {
-                                onUpdatePreferences { it.copy(jpegQuality = q) }
+                                onUpdatePreferences { it.copy(exportFormat = fmt) }
                             }
                         ) {
                             Text(
-                                text = "$q%",
+                                text = fmt.label,
                                 color = if (active) DarkroomColors.AmberAccent else DarkroomColors.TextSecondary,
                                 fontSize = 11.sp,
-                                fontFamily = FontFamily.Monospace,
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                             )
                         }
                     }
+                }
+                if (preferences.exportFormat == ExportFormat.JPEG) {
+                    // JPEG quality row
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 14.dp, end = 14.dp, bottom = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "JPEG 画质",
+                            color = DarkroomColors.TextSecondary,
+                            fontSize = 12.sp,
+                            modifier = Modifier.weight(1f)
+                        )
+                        listOf(85, 92, 95, 100).forEach { q ->
+                            val active = preferences.jpegQuality == q
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (active) DarkroomColors.AmberDim else DarkroomColors.BgRaised,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (active) DarkroomColors.AmberAccent else DarkroomColors.BorderHairline
+                                ),
+                                modifier = Modifier.clickable {
+                                    onUpdatePreferences { it.copy(jpegQuality = q) }
+                                }
+                            ) {
+                                Text(
+                                    text = "$q%",
+                                    color = if (active) DarkroomColors.AmberAccent else DarkroomColors.TextSecondary,
+                                    fontSize = 11.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    Text(
+                        text = "无损 24-bit PNG 输出，体积较大；不含相机 EXIF",
+                        color = DarkroomColors.TextMuted,
+                        fontSize = 11.sp,
+                        modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp)
+                    )
                 }
                 SettingDivider()
 
@@ -413,6 +615,58 @@ fun ProfileTabScreen(
                         fontSize = 12.sp,
                         fontFamily = FontFamily.Monospace
                     )
+                }
+            }
+        }
+
+        if (!mcpConfigJson.isNullOrBlank()) {
+            val clipboard = LocalClipboardManager.current
+            Spacer(Modifier.height(18.dp))
+            SectionTitle(title = "AI MCP 批量接口", count = "stdio")
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = DarkroomColors.BgSurface,
+                border = BorderStroke(1.dp, DarkroomColors.BorderHairline),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp)
+            ) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Text(
+                        text = "供 AI 客户端通过 MCP 协议批量扫盘、调参、预览、保存配方并导出成片（与当前软件实时共享配方与偏好）。",
+                        color = DarkroomColors.TextSecondary,
+                        fontSize = 12.sp
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = DarkroomColors.BgGround,
+                        border = BorderStroke(0.6.dp, DarkroomColors.BorderSubtle),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = mcpConfigJson,
+                            color = DarkroomColors.TextMuted,
+                            fontSize = 10.sp,
+                            fontFamily = FontFamily.Monospace,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = DarkroomColors.AmberDim,
+                        border = BorderStroke(0.8.dp, DarkroomColors.AmberAccent),
+                        modifier = Modifier.clickable { clipboard.setText(AnnotatedString(mcpConfigJson)) }
+                    ) {
+                        Text(
+                            text = "复制 MCP 配置 JSON",
+                            color = DarkroomColors.AmberAccent,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
                 }
             }
         }

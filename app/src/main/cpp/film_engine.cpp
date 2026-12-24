@@ -1,4 +1,8 @@
+#include <array>
+#include <cstdio>
+#include <filesystem>
 #include "film_engine.h"
+#include "third_party/smol-cube/smol_cube.h"
 
 #include <algorithm>
 #include <cmath>
@@ -7,6 +11,9 @@
 #include <thread>
 
 #include "libraw/libraw.h"
+#ifdef _WIN32
+#include <filesystem>
+#endif
 
 namespace lx3 {
 
@@ -42,8 +49,8 @@ const FilmLookSpec kLookSpecs[BUILTIN_FILM_COUNT] = {
     {"cinestill800t", false, 0.00f, 0.72f, 0.90f, {1.0f, 0.20f, 0.03f}, 0.025f, 1.35f, false},
     // 10: Fujifilm Superia 400 (M-Film LOOK04)
     {"superia400",    false, 0.10f, 0.38f, 0.92f, {1.0f, 0.56f, 0.42f}, 0.019f, 1.15f, false},
-    // 11: Kodak Portra 400 Classic Warm (M-Film LOOK00)
-    {"portra_classic", false, 0.30f, 0.40f, 0.97f, {1.0f, 0.28f, 0.06f}, 0.014f, 0.95f, false},
+    // 11: Kodak Portra 400 Overexposed (+1.5 stop creamy portrait)
+    {"portra_classic", false, 0.65f, 0.44f, 0.94f, {1.0f, 0.30f, 0.08f}, 0.012f, 0.90f, false},
     // 12: Fujifilm Velvia 50 (M-Film LOOK05)
     {"velvia50",      true, -0.30f, 0.10f, 0.93f, {1.0f, 0.28f, 0.06f}, 0.007f, 0.70f, false},
     // 13: Kodak Tri-X 400 B&W (M-Film LOOK07)
@@ -71,7 +78,43 @@ const FilmLookSpec kLookSpecs[BUILTIN_FILM_COUNT] = {
     // 24: Fujifilm Acros 100 (Fine-grain B&W)
     {"acros100",      false, 0.05f, 0.10f, 0.95f, {1.0f, 0.28f, 0.06f}, 0.011f, 0.72f, true},
     // 25: Kodak Double-X 5222 (Cinema B&W)
-    {"doublex5222",   false, 0.00f, 0.24f, 0.92f, {1.0f, 0.28f, 0.06f}, 0.030f, 1.25f, true},
+    {"doublex5222",   false, 0.00f, 0.24f, 0.92f, {1.0f, 0.28f, 0.06f}, 0.032f, 1.30f, true},
+    // 26: Lomography Color Negative 800 (Rich cyan-blue night & punchy street)
+    {"lomo800",       false, 0.12f, 0.46f, 0.91f, {1.0f, 0.25f, 0.05f}, 0.028f, 1.35f, false},
+    // 27: Kodak Ektachrome E100 (Crisp modern cool-blue slide)
+    {"ektachrome_e100", true, -0.12f, 0.12f, 0.95f, {1.0f, 0.34f, 0.14f}, 0.008f, 0.74f, false},
+    // 28: Fuji Natura 1600 (Japanese indoor low-light creamy pastel portrait)
+    {"natura1600",    false, 0.32f, 0.36f, 0.93f, {1.0f, 0.44f, 0.24f}, 0.026f, 1.30f, false},
+    // 29: Ilford Delta 3200 (Ultra-high-ISO gritty documentary B&W)
+    {"delta3200",     false, 0.15f, 0.18f, 0.92f, {1.0f, 0.28f, 0.06f}, 0.048f, 1.55f, true},
+    // 30: Polaroid SX-70 (Nostalgic faded teal-amber instant film)
+    {"polaroid_sx70", false, 0.24f, 0.30f, 0.94f, {1.0f, 0.42f, 0.20f}, 0.019f, 1.15f, false},
+    // 31: LomoChrome Purple (Creative green-to-violet-magenta shift)
+    {"lomochrome_purple", false, 0.10f, 0.26f, 0.94f, {0.95f, 0.25f, 0.75f}, 0.020f, 1.15f, false},
+
+    // --- 32..41: Physical Digital CCD Sensor + ISP Simulations (10 iconic cameras) ---
+    // 32: Canon IXUS 70 / 80 IS (DIGIC III — warm rosy skin, creamy flash bloom, Y2K darling)
+    {"ccd_canon_ixus",    false,  0.18f, 0.34f, 0.86f, {1.00f, 0.94f, 0.88f}, 0.015f, 0.85f, false, true, 0.94f, 0.025f, 1.15f, 0.22f},
+    // 33: Canon PowerShot G9 / G10 (1/1.7" large CCD, DIGIC IV — dense rich tones & punchy reds)
+    {"ccd_canon_g9",      false,  0.08f, 0.22f, 0.92f, {1.00f, 0.96f, 0.92f}, 0.012f, 0.80f, false, true, 1.04f, 0.015f, 0.85f, 0.28f},
+    // 34: Sony Cyber-shot T70 / W80 (Super HAD CCD + Zeiss — cool crisp cyan-blue, deep shadows)
+    {"ccd_sony_cybershot",false,  0.02f, 0.28f, 0.88f, {0.88f, 0.95f, 1.00f}, 0.014f, 0.78f, false, true, 0.92f, 0.038f, 0.95f, 0.32f},
+    // 35: Fujifilm FinePix F30 / F31fd (1/1.7" Super CCD HR — wide latitude, clean oil-rich low-light)
+    {"ccd_fuji_f30",      false,  0.14f, 0.20f, 0.96f, {0.96f, 1.00f, 0.98f}, 0.010f, 0.82f, false, true, 1.12f, 0.010f, 0.55f, 0.18f},
+    // 36: Panasonic LUMIX DMC-LX3 (1/1.63" CCD + Leica Summicron — rich contrast, subtle cyan shadows)
+    {"ccd_panasonic_lx3", false,  0.06f, 0.24f, 0.93f, {0.95f, 0.98f, 1.00f}, 0.016f, 0.88f, false, true, 1.02f, 0.018f, 1.10f, 0.30f},
+    // 37: Ricoh GR Digital (GRD I/II — gritty street high-contrast digital grain, industrial cool tone)
+    {"ccd_ricoh_grd",     false, -0.04f, 0.18f, 0.92f, {0.96f, 0.97f, 1.00f}, 0.028f, 1.05f, false, true, 0.96f, 0.020f, 0.70f, 0.38f},
+    // 38: Kodak EasyShare V570 / Z710 (Kodak TruColor CCD — saturated warm golden-orange punch)
+    {"ccd_kodak_easyshare",false, 0.12f, 0.30f, 0.87f, {1.00f, 0.92f, 0.82f}, 0.018f, 0.92f, false, true, 0.90f, 0.032f, 1.25f, 0.24f},
+    // 39: Nikon COOLPIX S500 / 5000 (Earthy natural greens/browns, vintage fluorescent AWB charm)
+    {"ccd_nikon_coolpix", false,  0.05f, 0.24f, 0.90f, {0.98f, 1.00f, 0.92f}, 0.016f, 0.86f, false, true, 0.95f, 0.022f, 1.05f, 0.26f},
+    // 40: Olympus u700 / C-5050 (TruePic — legendary vivid "Olympus Blue" & crisp saturation)
+    {"ccd_olympus_mju",   false,  0.04f, 0.26f, 0.89f, {0.86f, 0.94f, 1.00f}, 0.015f, 0.84f, false, true, 0.94f, 0.028f, 1.00f, 0.28f},
+    // 41: Casio EXILIM EX-Z750 (Bright cool-pink luminous skin, soft Y2K highlight glow)
+    {"ccd_casio_exilim",  false,  0.26f, 0.40f, 0.84f, {1.00f, 0.94f, 0.98f}, 0.013f, 0.82f, false, true, 0.88f, 0.030f, 0.90f, 0.18f},
+    // 42: Leica M9 (Kodak KAF-18500 Full-Frame CCD — deep German micro-contrast, rich crimson/cobalt, clean latitude)
+    {"ccd_leica_m9",      false, -0.02f, 0.14f, 0.98f, {1.00f, 0.94f, 0.90f}, 0.011f, 0.78f, false, true, 1.18f, 0.008f, 0.55f, 0.34f},
 };
 
 const FilmLookSpec kCustomCubeSpec = {
@@ -441,6 +484,69 @@ inline void applyPrintPaper(uint8_t rgb[3], int paper) {
     rgb[2] = static_cast<uint8_t>(clampInt(static_cast<int>(b * 255.f + 0.5f), 0, 255));
 }
 
+void bakeCcdIspLut(
+    std::vector<uint8_t>& dst,
+    const float ccm[9],
+    float fwc,
+    float contrast,
+    float gamma,
+    const float black[3],
+    const float white[3],
+    float sat
+) {
+    dst.resize(CINEON_NGRID * 3);
+    auto srgbE = [](float v) -> float {
+        v = clampFloat(v, 0.f, 1.f);
+        return (v <= 0.0031308f) ? (v * 12.92f) : (1.055f * std::pow(v, 1.f / 2.4f) - 0.055f);
+    };
+    for (int ib = 0; ib < CINEON_GRID; ++ib) {
+        float lb = std::max(0.f, cineonDecode(static_cast<float>(ib) / (CINEON_GRID - 1)));
+        for (int ig = 0; ig < CINEON_GRID; ++ig) {
+            float lg = std::max(0.f, cineonDecode(static_cast<float>(ig) / (CINEON_GRID - 1)));
+            for (int ir = 0; ir < CINEON_GRID; ++ir) {
+                float lr = std::max(0.f, cineonDecode(static_cast<float>(ir) / (CINEON_GRID - 1)));
+
+                // 1. Sensor Full-Well Capacity hard-knee clipping (authentic CCD highlight ceiling)
+                auto clipFwc = [fwc](float x) -> float {
+                    if (x <= fwc * 0.85f) return x;
+                    float over = x - fwc * 0.85f;
+                    return fwc * 0.85f + (fwc * 0.18f) * (over / (over + fwc * 0.22f));
+                };
+                float cr = clipFwc(lr), cg = clipFwc(lg), cb = clipFwc(lb);
+
+                // 2. Linear 3x3 Sensor/ISP Color Correction Matrix
+                float mr = std::max(0.f, ccm[0] * cr + ccm[1] * cg + ccm[2] * cb);
+                float mg = std::max(0.f, ccm[3] * cr + ccm[4] * cg + ccm[5] * cb);
+                float mb = std::max(0.f, ccm[6] * cr + ccm[7] * cg + ccm[8] * cb);
+
+                // 3. ISP sRGB gamma + characteristic digital S-curve contrast
+                float rgb[3] = {
+                    std::pow(clampFloat(srgbE(mr), 0.f, 1.f), gamma),
+                    std::pow(clampFloat(srgbE(mg), 0.f, 1.f), gamma),
+                    std::pow(clampFloat(srgbE(mb), 0.f, 1.f), gamma)
+                };
+                for (int c = 0; c < 3; ++c) {
+                    float x = rgb[c];
+                    float s = x * x * (3.f - 2.f * x);
+                    float yv = clampFloat(x + (s - x) * contrast, 0.f, 1.f);
+                    rgb[c] = clampFloat(black[c] + yv * (white[c] - black[c]), 0.f, 1.f);
+                }
+
+                // 4. ISP chroma saturation
+                float l = 0.2126f * rgb[0] + 0.7152f * rgb[1] + 0.0722f * rgb[2];
+                for (int c = 0; c < 3; ++c) {
+                    rgb[c] = clampFloat(l + (rgb[c] - l) * sat, 0.f, 1.f);
+                }
+
+                uint8_t* o = dst.data() + (((ib * CINEON_GRID + ig) * CINEON_GRID + ir) * 3);
+                o[0] = static_cast<uint8_t>(clampInt(static_cast<int>(rgb[0] * 255.f + 0.5f), 0, 255));
+                o[1] = static_cast<uint8_t>(clampInt(static_cast<int>(rgb[1] * 255.f + 0.5f), 0, 255));
+                o[2] = static_cast<uint8_t>(clampInt(static_cast<int>(rgb[2] * 255.f + 0.5f), 0, 255));
+            }
+        }
+    }
+}
+
 } // namespace
 
 FilmEngine::FilmEngine() {
@@ -464,12 +570,12 @@ void FilmEngine::bakeExtraPhysicalLuts() {
         const float bl[3] = {0.018f, 0.021f, 0.026f}, wh[3] = {0.965f, 0.955f, 0.930f};
         bakePhysicalLut(builtinLuts_[15], 0.78f, c, p, bl, wh, ops, 3);
     }
-    // 16: Kodak Vision3 500T — tungsten cinema, teal shadows, warm skin/highlights
+    // 16: Kodak Vision3 500T — tungsten cinema, deep teal-cyan shadows, crisp cool highlight roll
     {
-        const HueOp ops[3] = {{5, 4, 0.18f, 1.05f}, {3, 4, 0.20f, 0.92f}, {1, 0, 0.08f, 1.08f}};
-        const float c[3] = {0.188f, 0.182f, 0.175f}, p[3] = {-0.10f, -0.02f, 0.06f};
-        const float bl[3] = {0.014f, 0.028f, 0.038f}, wh[3] = {0.975f, 0.960f, 0.925f};
-        bakePhysicalLut(builtinLuts_[16], 0.98f, c, p, bl, wh, ops, 3);
+        const HueOp ops[3] = {{5, 4, 0.28f, 1.12f}, {3, 4, 0.28f, 0.90f}, {1, 0, 0.12f, 1.06f}};
+        const float c[3] = {0.202f, 0.194f, 0.182f}, p[3] = {0.14f, -0.02f, -0.16f};
+        const float bl[3] = {0.010f, 0.034f, 0.052f}, wh[3] = {0.960f, 0.968f, 0.985f};
+        bakePhysicalLut(builtinLuts_[16], 1.04f, c, p, bl, wh, ops, 3);
     }
     // 17: Fuji Classic Neg (NC) — punchy street contrast, cool cyan shadows, earthy amber-red midtones
     {
@@ -478,12 +584,12 @@ void FilmEngine::bakeExtraPhysicalLuts() {
         const float bl[3] = {0.015f, 0.028f, 0.034f}, wh[3] = {0.975f, 0.960f, 0.935f};
         bakePhysicalLut(builtinLuts_[17], 0.92f, c, p, bl, wh, ops, 3);
     }
-    // 18: Fujicolor C200 — airy Japanese consumer negative, gentle green-mint shadows
+    // 18: Fujicolor C200 — airy Japanese consumer negative, luminous pastel mint-cyan shadows
     {
-        const HueOp ops[3] = {{3, 4, 0.15f, 1.02f}, {2, 3, 0.08f, 0.94f}, {0, 1, 0.05f, 0.98f}};
-        const float c[3] = {0.174f, 0.178f, 0.172f}, p[3] = {0.02f, -0.08f, 0.02f};
-        const float bl[3] = {0.024f, 0.034f, 0.030f}, wh[3] = {0.965f, 0.972f, 0.955f};
-        bakePhysicalLut(builtinLuts_[18], 1.02f, c, p, bl, wh, ops, 3);
+        const HueOp ops[3] = {{3, 4, 0.24f, 1.08f}, {2, 3, 0.14f, 0.90f}, {5, 4, 0.14f, 0.96f}};
+        const float c[3] = {0.158f, 0.164f, 0.160f}, p[3] = {0.08f, -0.14f, -0.04f};
+        const float bl[3] = {0.028f, 0.046f, 0.042f}, wh[3] = {0.962f, 0.982f, 0.968f};
+        bakePhysicalLut(builtinLuts_[18], 0.96f, c, p, bl, wh, ops, 3);
     }
     // 19: Kodak ColorPlus 200 — nostalgic warm golden highlights, softer vintage contrast
     {
@@ -499,12 +605,12 @@ void FilmEngine::bakeExtraPhysicalLuts() {
         const float bl[3] = {0.022f, 0.022f, 0.028f}, wh[3] = {0.982f, 0.968f, 0.935f};
         bakePhysicalLut(builtinLuts_[20], 1.18f, c, p, bl, wh, ops, 3);
     }
-    // 21: CineStill 400D — warm daylight motion picture stock with clean skin & red halation
+    // 21: CineStill 400D — golden daylight cinema with warm amber midtones & clean skin
     {
-        const HueOp ops[2] = {{1, 0, 0.08f, 1.06f}, {4, 5, 0.10f, 0.96f}};
-        const float c[3] = {0.178f, 0.176f, 0.170f}, p[3] = {-0.12f, -0.03f, 0.08f};
-        const float bl[3] = {0.024f, 0.026f, 0.032f}, wh[3] = {0.978f, 0.962f, 0.932f};
-        bakePhysicalLut(builtinLuts_[21], 1.00f, c, p, bl, wh, ops, 2);
+        const HueOp ops[3] = {{1, 0, 0.14f, 1.12f}, {2, 1, 0.12f, 1.08f}, {4, 5, 0.08f, 0.94f}};
+        const float c[3] = {0.172f, 0.170f, 0.164f}, p[3] = {-0.24f, -0.06f, 0.18f};
+        const float bl[3] = {0.030f, 0.026f, 0.024f}, wh[3] = {0.988f, 0.958f, 0.905f};
+        bakePhysicalLut(builtinLuts_[21], 1.06f, c, p, bl, wh, ops, 3);
     }
     // 22: Kodak Vision3 250D — Hollywood daylight cinema, wide latitude, creamy highlights
     {
@@ -513,22 +619,130 @@ void FilmEngine::bakeExtraPhysicalLuts() {
         const float bl[3] = {0.026f, 0.028f, 0.032f}, wh[3] = {0.968f, 0.958f, 0.938f};
         bakePhysicalLut(builtinLuts_[22], 0.94f, c, p, bl, wh, ops, 3);
     }
-    // 23: Agfa Vista 200 — iconic punchy reds & crisp European contrast
+    // 23: Agfa Vista 200 — iconic punchy European crimson reds & crisp deep contrast
     {
-        const HueOp ops[3] = {{0, 1, 0.08f, 1.22f}, {1, 0, 0.10f, 1.12f}, {3, 4, 0.12f, 0.92f}};
-        const float c[3] = {0.198f, 0.192f, 0.186f}, p[3] = {-0.14f, 0.00f, 0.08f};
-        const float bl[3] = {0.020f, 0.022f, 0.026f}, wh[3] = {0.980f, 0.964f, 0.940f};
-        bakePhysicalLut(builtinLuts_[23], 1.12f, c, p, bl, wh, ops, 3);
+        const HueOp ops[3] = {{0, 1, 0.14f, 1.38f}, {1, 0, 0.18f, 1.24f}, {3, 4, 0.18f, 0.88f}};
+        const float c[3] = {0.225f, 0.215f, 0.205f}, p[3] = {-0.22f, 0.02f, 0.14f};
+        const float bl[3] = {0.012f, 0.016f, 0.022f}, wh[3] = {0.988f, 0.955f, 0.920f};
+        bakePhysicalLut(builtinLuts_[23], 1.22f, c, p, bl, wh, ops, 3);
     }
-    // 24: Fujifilm Acros 100 — orthopanchromatic fine-grain B&W, deep rich blacks, luminous skin
+    // 24: Fujifilm Acros 100 — orthopanchromatic fine-grain B&W, luminous skin, obsidian blacks
     {
-        const float mix[3] = {0.26f, 0.62f, 0.12f};
-        bakeMonoLut(builtinLuts_[24], mix, 0.215f, -0.02f, 0.012f, 0.982f);
+        const float mix[3] = {0.22f, 0.66f, 0.12f};
+        bakeMonoLut(builtinLuts_[24], mix, 0.210f, -0.06f, 0.008f, 0.988f);
     }
-    // 25: Kodak Double-X 5222 — classic cinema B&W, silvery midtones, dramatic shadow falloff
+    // 25: Kodak Double-X 5222 — dramatic cinema B&W, punchy contrast, silvery highlights
     {
-        const float mix[3] = {0.36f, 0.50f, 0.14f};
-        bakeMonoLut(builtinLuts_[25], mix, 0.225f, 0.06f, 0.016f, 0.975f);
+        const float mix[3] = {0.46f, 0.42f, 0.12f};
+        bakeMonoLut(builtinLuts_[25], mix, 0.265f, 0.14f, 0.022f, 0.962f);
+    }
+    // 26: Lomography 800 — punchy neon cyan-blue shadows & rich street saturation
+    {
+        const HueOp ops[3] = {{5, 4, 0.16f, 1.26f}, {0, 6, 0.10f, 1.20f}, {2, 1, 0.10f, 1.15f}};
+        const float c[3] = {0.218f, 0.210f, 0.202f}, p[3] = {-0.08f, -0.04f, -0.10f};
+        const float bl[3] = {0.014f, 0.028f, 0.048f}, wh[3] = {0.984f, 0.964f, 0.945f};
+        bakePhysicalLut(builtinLuts_[26], 1.24f, c, p, bl, wh, ops, 3);
+    }
+    // 27: Kodak Ektachrome E100 — crisp modern cool-blue reversal slide
+    {
+        const HueOp ops[3] = {{5, 4, 0.10f, 1.22f}, {4, 5, 0.12f, 1.14f}, {0, 6, 0.06f, 1.12f}};
+        const float c[3] = {0.238f, 0.236f, 0.230f}, p[3] = {0.06f, 0.00f, -0.12f};
+        const float bl[3] = {0.008f, 0.012f, 0.024f}, wh[3] = {0.975f, 0.980f, 0.992f};
+        bakePhysicalLut(builtinLuts_[27], 1.16f, c, p, bl, wh, ops, 3);
+    }
+    // 28: Fuji Natura 1600 — dreamy Japanese indoor low-light pastel, lifted blacks, soft skin
+    {
+        const HueOp ops[3] = {{3, 4, 0.18f, 0.88f}, {1, 2, 0.10f, 0.92f}, {5, 4, 0.14f, 0.86f}};
+        const float c[3] = {0.148f, 0.150f, 0.146f}, p[3] = {-0.14f, -0.12f, -0.06f};
+        const float bl[3] = {0.056f, 0.060f, 0.064f}, wh[3] = {0.968f, 0.966f, 0.955f};
+        bakePhysicalLut(builtinLuts_[28], 0.84f, c, p, bl, wh, ops, 3);
+    }
+    // 29: Ilford Delta 3200 — gritty ultra-high-ISO documentary B&W with lifted charcoal shadows
+    {
+        const float mix[3] = {0.34f, 0.50f, 0.16f};
+        bakeMonoLut(builtinLuts_[29], mix, 0.185f, -0.12f, 0.055f, 0.945f);
+    }
+    // 30: Polaroid SX-70 — nostalgic instant film, faded teal shadows, milky amber highlights
+    {
+        const HueOp ops[3] = {{3, 4, 0.30f, 0.82f}, {2, 1, 0.22f, 0.90f}, {5, 4, 0.24f, 0.84f}};
+        const float c[3] = {0.155f, 0.158f, 0.148f}, p[3] = {-0.22f, -0.06f, 0.24f};
+        const float bl[3] = {0.048f, 0.064f, 0.062f}, wh[3] = {0.958f, 0.935f, 0.858f};
+        bakePhysicalLut(builtinLuts_[30], 0.82f, c, p, bl, wh, ops, 3);
+    }
+    // 31: LomoChrome Purple — creative green-to-violet-magenta hue shift
+    {
+        const HueOp ops[3] = {{3, 6, 0.88f, 1.25f}, {2, 0, 0.35f, 1.10f}, {4, 5, 0.24f, 1.12f}};
+        const float c[3] = {0.205f, 0.195f, 0.205f}, p[3] = {-0.08f, 0.10f, -0.14f};
+        const float bl[3] = {0.026f, 0.016f, 0.038f}, wh[3] = {0.975f, 0.945f, 0.978f};
+        bakePhysicalLut(builtinLuts_[31], 1.15f, c, p, bl, wh, ops, 3);
+    }
+
+    // --- 32..41: Physical Digital CCD Sensor + ISP Simulations ---
+    // 32: Canon IXUS 70 / 80 IS — warm rosy skin tones, creamy Y2K highlights
+    {
+        const float ccm[9] = {1.12f, -0.05f, -0.02f,  0.03f, 0.98f, -0.01f,  0.02f, -0.06f, 0.98f};
+        const float bl[3] = {0.018f, 0.014f, 0.016f}, wh[3] = {1.00f, 0.982f, 0.955f};
+        bakeCcdIspLut(builtinLuts_[32], ccm, 0.94f, 0.24f, 0.94f, bl, wh, 1.08f);
+    }
+    // 33: Canon PowerShot G9 / G10 — dense 1/1.7" CCD richness, deep punchy reds
+    {
+        const float ccm[9] = {1.14f, -0.08f, -0.04f, -0.02f, 1.04f, -0.02f, -0.03f, -0.05f, 1.05f};
+        const float bl[3] = {0.008f, 0.008f, 0.010f}, wh[3] = {0.995f, 0.985f, 0.962f};
+        bakeCcdIspLut(builtinLuts_[33], ccm, 1.04f, 0.34f, 1.02f, bl, wh, 1.14f);
+    }
+    // 34: Sony Cyber-shot T70 / W80 — Super HAD cool crisp cyan-blue, high clarity
+    {
+        const float ccm[9] = {0.94f, -0.02f,  0.04f, -0.03f, 1.05f,  0.03f, -0.04f,  0.06f, 1.14f};
+        const float bl[3] = {0.006f, 0.014f, 0.024f}, wh[3] = {0.975f, 0.992f, 1.00f};
+        bakeCcdIspLut(builtinLuts_[34], ccm, 0.92f, 0.36f, 1.04f, bl, wh, 1.12f);
+    }
+    // 35: Fujifilm FinePix F30 / F31fd — Super CCD HR wide latitude, clean organic skin
+    {
+        const float ccm[9] = {1.02f,  0.01f, -0.02f, -0.02f, 1.06f,  0.01f, -0.02f,  0.03f, 1.02f};
+        const float bl[3] = {0.020f, 0.024f, 0.022f}, wh[3] = {0.985f, 0.988f, 0.976f};
+        bakeCcdIspLut(builtinLuts_[35], ccm, 1.12f, 0.18f, 0.96f, bl, wh, 1.05f);
+    }
+    // 36: Panasonic LUMIX DMC-LX3 — Leica Summicron crisp contrast, subtle teal shadows
+    {
+        const float ccm[9] = {1.06f, -0.04f, -0.02f, -0.03f, 1.05f,  0.02f, -0.04f,  0.05f, 1.06f};
+        const float bl[3] = {0.010f, 0.018f, 0.022f}, wh[3] = {0.992f, 0.988f, 0.978f};
+        bakeCcdIspLut(builtinLuts_[36], ccm, 1.02f, 0.32f, 1.02f, bl, wh, 1.10f);
+    }
+    // 37: Ricoh GR Digital (GRD I/II) — industrial cool-neutral street contrast, gritty bite
+    {
+        const float ccm[9] = {0.98f,  0.02f,  0.01f,  0.01f, 1.00f,  0.02f,  0.02f,  0.04f, 1.06f};
+        const float bl[3] = {0.012f, 0.015f, 0.020f}, wh[3] = {0.968f, 0.972f, 0.980f};
+        bakeCcdIspLut(builtinLuts_[37], ccm, 0.96f, 0.46f, 1.08f, bl, wh, 0.84f);
+    }
+    // 38: Kodak EasyShare V570 / Z710 — bold golden-warm Kodak consumer CCD pop
+    {
+        const float ccm[9] = {1.18f, -0.04f, -0.06f,  0.04f, 1.02f, -0.05f, -0.04f, -0.08f, 0.96f};
+        const float bl[3] = {0.016f, 0.012f, 0.008f}, wh[3] = {1.00f, 0.968f, 0.905f};
+        bakeCcdIspLut(builtinLuts_[38], ccm, 0.90f, 0.32f, 0.98f, bl, wh, 1.22f);
+    }
+    // 39: Nikon COOLPIX S500 / 5000 — earthy greens/browns, nostalgic slight yellow-green AWB
+    {
+        const float ccm[9] = {1.04f,  0.03f, -0.04f,  0.02f, 1.06f, -0.03f, -0.05f, -0.02f, 0.96f};
+        const float bl[3] = {0.014f, 0.018f, 0.012f}, wh[3] = {0.990f, 0.992f, 0.945f};
+        bakeCcdIspLut(builtinLuts_[39], ccm, 0.95f, 0.24f, 1.00f, bl, wh, 1.04f);
+    }
+    // 40: Olympus u700 / C-5050 — iconic deep "Olympus Blue" & vivid TruePic punch
+    {
+        const float ccm[9] = {1.02f, -0.04f,  0.02f, -0.04f, 1.06f,  0.04f, -0.06f,  0.08f, 1.22f};
+        const float bl[3] = {0.008f, 0.012f, 0.026f}, wh[3] = {0.985f, 0.990f, 1.00f};
+        bakeCcdIspLut(builtinLuts_[40], ccm, 0.94f, 0.34f, 1.03f, bl, wh, 1.18f);
+    }
+    // 41: Casio EXILIM EX-Z750 — bright cool-pink Y2K luminous portrait glow
+    {
+        const float ccm[9] = {1.10f, -0.04f,  0.04f, -0.02f, 0.98f,  0.02f,  0.04f, -0.02f, 1.08f};
+        const float bl[3] = {0.026f, 0.024f, 0.030f}, wh[3] = {1.00f, 0.985f, 0.995f};
+        bakeCcdIspLut(builtinLuts_[41], ccm, 0.88f, 0.16f, 0.90f, bl, wh, 1.02f);
+    }
+    // 42: Leica M9 (Kodak KAF-18500 Full-Frame CCD) — rich German crimson & deep cobalt, dense shadow micro-contrast
+    {
+        const float ccm[9] = {1.16f, -0.10f, -0.06f, -0.04f, 1.04f,  0.00f, -0.02f, -0.08f, 1.14f};
+        const float bl[3] = {0.004f, 0.006f, 0.012f}, wh[3] = {0.995f, 0.985f, 0.975f};
+        bakeCcdIspLut(builtinLuts_[42], ccm, 1.18f, 0.36f, 1.06f, bl, wh, 1.12f);
     }
 }
 
@@ -553,69 +767,85 @@ bool FilmEngine::loadCustomCube(const char* text, size_t len, std::string& outTi
         return false;
     }
 
-    CustomCubeLut parsed;
-    parsed.title = "Custom LUT";
-
-    std::istringstream iss(std::string(text, len));
-    std::string line;
-    while (std::getline(iss, line)) {
-        auto hashPos = line.find('#');
-        if (hashPos != std::string::npos) line.resize(hashPos);
-        size_t start = line.find_first_not_of(" \t\r\n");
-        if (start == std::string::npos) continue;
-        std::string trimmed = line.substr(start);
-
-        if (trimmed.rfind("TITLE", 0) == 0) {
-            auto q1 = trimmed.find('"');
-            auto q2 = trimmed.rfind('"');
-            if (q1 != std::string::npos && q2 != std::string::npos && q2 > q1) {
-                parsed.title = trimmed.substr(q1 + 1, q2 - q1 - 1);
+    // Preserve optional DOMAIN_MIN / DOMAIN_MAX tags alongside aras-p/smol-cube parsing.
+    float domMin[3] = {0.f, 0.f, 0.f};
+    float domMax[3] = {1.f, 1.f, 1.f};
+    {
+        std::istringstream iss(std::string(text, std::min<size_t>(len, 4096)));
+        std::string line;
+        while (std::getline(iss, line)) {
+            if (line.rfind("DOMAIN_MIN", 0) == 0) {
+                std::istringstream ls(line.substr(10));
+                ls >> domMin[0] >> domMin[1] >> domMin[2];
+            } else if (line.rfind("DOMAIN_MAX", 0) == 0) {
+                std::istringstream ls(line.substr(10));
+                ls >> domMax[0] >> domMax[1] >> domMax[2];
             }
-            continue;
         }
-        if (trimmed.rfind("LUT_3D_SIZE", 0) == 0) {
-            std::istringstream ls(trimmed.substr(11));
-            ls >> parsed.size;
-            if (parsed.size < 2 || parsed.size > 65) {
-                outError = "Unsupported LUT_3D_SIZE (expected 2..65)";
-                return false;
-            }
-            parsed.data.reserve(static_cast<size_t>(parsed.size) * parsed.size * parsed.size * 3);
-            continue;
-        }
-        if (trimmed.rfind("DOMAIN_MIN", 0) == 0) {
-            std::istringstream ls(trimmed.substr(10));
-            ls >> parsed.domainMin[0] >> parsed.domainMin[1] >> parsed.domainMin[2];
-            continue;
-        }
-        if (trimmed.rfind("DOMAIN_MAX", 0) == 0) {
-            std::istringstream ls(trimmed.substr(10));
-            ls >> parsed.domainMax[0] >> parsed.domainMax[1] >> parsed.domainMax[2];
-            continue;
-        }
-        if (trimmed.rfind("LUT_1D_SIZE", 0) == 0) {
-            outError = "1D .cube LUT is not supported; please import a 3D .cube LUT";
+    }
+
+    // Parse via vendored aras-p/smol-cube (MIT/Unlicense) instead of a hand-rolled .cube reader.
+    const auto tmpPath = std::filesystem::temp_directory_path() /
+        ("ccd_cube_" + std::to_string(reinterpret_cast<uintptr_t>(text)) + ".cube");
+    {
+        FILE* fp =
+#ifdef _WIN32
+            _wfopen(tmpPath.c_str(), L"wb");
+#else
+            std::fopen(tmpPath.c_str(), "wb");
+#endif
+        if (!fp) {
+            outError = "Unable to stage .cube file for parser";
             return false;
         }
+        std::fwrite(text, 1, len, fp);
+        std::fclose(fp);
+    }
 
-        float r = 0.f, g = 0.f, b = 0.f;
-        std::istringstream ls(trimmed);
-        if (ls >> r >> g >> b) {
-            parsed.data.push_back(r);
-            parsed.data.push_back(g);
-            parsed.data.push_back(b);
+    smcube_luts* luts = smcube_load_from_file_resolve_cube(tmpPath.string().c_str());
+    std::error_code ec;
+    std::filesystem::remove(tmpPath, ec);
+
+    if (!luts || smcube_get_count(luts) == 0) {
+        if (luts) smcube_free(luts);
+        outError = "smol-cube failed to parse .cube file";
+        return false;
+    }
+
+    // Pick the 3D LUT entry (handles optional leading 1D shaper LUT automatically).
+    size_t idx3d = smcube_get_count(luts);
+    for (size_t i = 0; i < smcube_get_count(luts); ++i) {
+        if (smcube_lut_get_dimension(luts, i) == 3) {
+            idx3d = i;
+            break;
         }
     }
+    if (idx3d >= smcube_get_count(luts)) {
+        smcube_free(luts);
+        outError = "1D .cube LUT is not supported; please import a 3D .cube LUT";
+        return false;
+    }
 
-    if (parsed.size < 2) {
-        outError = "Missing LUT_3D_SIZE in .cube file";
+    const int sx = smcube_lut_get_size_x(luts, idx3d);
+    const int sy = smcube_lut_get_size_y(luts, idx3d);
+    const int sz = smcube_lut_get_size_z(luts, idx3d);
+    if (sx < 2 || sx > 65 || sx != sy || sx != sz) {
+        smcube_free(luts);
+        outError = "Unsupported LUT_3D_SIZE (expected cubic 2..65)";
         return false;
     }
-    const size_t expectedFloats = static_cast<size_t>(parsed.size) * parsed.size * parsed.size * 3;
-    if (parsed.data.size() != expectedFloats) {
-        outError = "Unexpected entry count in .cube file";
-        return false;
+
+    CustomCubeLut parsed;
+    const char* title = smcube_get_title(luts);
+    parsed.title = (title && *title) ? title : "Custom LUT";
+    parsed.size = sx;
+    for (int c = 0; c < 3; ++c) {
+        parsed.domainMin[c] = domMin[c];
+        parsed.domainMax[c] = domMax[c];
     }
+    parsed.data.resize(static_cast<size_t>(sx) * sy * sz * 3);
+    smcube_lut_convert_data(luts, idx3d, smcube_data_type::Float32, 3, parsed.data.data());
+    smcube_free(luts);
 
     customCube_ = std::move(parsed);
     outTitle = customCube_.title;
@@ -627,9 +857,17 @@ const FilmLookSpec& FilmEngine::getLookSpec(int index) {
     return kCustomCubeSpec;
 }
 
+static int openRawFile(LibRaw& raw,const std::string& path) {
+#ifdef _WIN32
+    return raw.open_file(std::filesystem::u8path(path).c_str());
+#else
+    return raw.open_file(path.c_str());
+#endif
+}
+
 bool FilmEngine::extractRawThumb(const std::string& path, std::vector<uint8_t>& outJpeg) {
     LibRaw raw;
-    if (raw.open_file(path.c_str()) != LIBRAW_SUCCESS) return false;
+    if (openRawFile(raw,path) != LIBRAW_SUCCESS) return false;
     if (raw.unpack_thumb() != LIBRAW_SUCCESS) return false;
     if (raw.imgdata.thumbnail.tformat != LIBRAW_THUMBNAIL_JPEG || !raw.imgdata.thumbnail.thumb) {
         return false;
@@ -642,7 +880,7 @@ bool FilmEngine::extractRawThumb(const std::string& path, std::vector<uint8_t>& 
 bool FilmEngine::decodeRaw(const std::string& path, int maxDim, bool halfSize,
                            LinearImage& outImg, std::string& outError) {
     LibRaw raw;
-    int err = raw.open_file(path.c_str());
+    int err = openRawFile(raw,path);
     if (err != LIBRAW_SUCCESS) {
         outError = std::string("LibRaw open failed: ") + libraw_strerror(err);
         return false;
@@ -675,7 +913,7 @@ bool FilmEngine::decodeRaw(const std::string& path, int maxDim, bool halfSize,
         return false;
     }
 
-    const size_t expectedBytes = static_cast<size_t>(mem->width) * mem->height * 3 * sizeof(uint16_t);
+    const uint64_t expectedBytes = static_cast<uint64_t>(mem->width) * mem->height * 3 * sizeof(uint16_t);
     if (mem->type != LIBRAW_IMAGE_BITMAP || mem->colors != 3 || mem->bits != 16 ||
         mem->width == 0 || mem->height == 0 || mem->data_size < expectedBytes) {
         LibRaw::dcraw_clear_mem(mem);
@@ -873,14 +1111,17 @@ bool FilmEngine::render(const LinearImage& img, const DevelopParams& params, uin
     const float effThr = clampFloat(spec.halThr + params.halationThreshold, 0.45f, 1.40f);
     const int halThr = static_cast<int>(effThr * 4096.f);
 
+    const bool isCcd = spec.isCcd;
+    const float ccdSmearAmt = isCcd ? (spec.ccdSmear * clampFloat(params.halationScale, 0.f, 2.5f)) : 0.f;
     const int GW = std::max(16, std::min(W, 180));
     const int GH = std::max(16, std::min(H, static_cast<int>(std::lround(180.0 * H / std::max(1, W)))));
     std::vector<float> glow;
+    std::vector<float> colSmear;
 
-    if (doGlowGrid) {
+    if (doGlowGrid || ccdSmearAmt > 1e-4f) {
         glow.assign(static_cast<size_t>(GW) * GH, 0.f);
         std::vector<int> counts(static_cast<size_t>(GW) * GH, 0);
-
+        if (ccdSmearAmt > 1e-4f) colSmear.assign(GW, 0.f);
         for (int y = 0; y < H; ++y) {
             int gy = (y * GH) / H;
             const uint16_t* row = img.lin.data() + static_cast<size_t>(y) * W * 3;
@@ -891,12 +1132,22 @@ bool FilmEngine::render(const LinearImage& img, const DevelopParams& params, uin
                 int64_t b = (static_cast<int64_t>(row[x * 3 + 2]) * mulB) >> 12;
                 int64_t l = (871 * r + 2929 * g + 296 * b) >> 12;
                 size_t cell = static_cast<size_t>(gy) * GW + gx;
-                if (l > halThr) glow[cell] += static_cast<float>(l - halThr);
+                if (l > halThr) {
+                    float ex = static_cast<float>(l - halThr);
+                    glow[cell] += ex;
+                    if (ccdSmearAmt > 1e-4f) colSmear[gx] += ex;
+                }
                 counts[cell]++;
             }
         }
         for (size_t i = 0; i < glow.size(); ++i) {
             if (counts[i] > 0) glow[i] /= static_cast<float>(counts[i]);
+        }
+        if (ccdSmearAmt > 1e-4f) {
+            const float denom = static_cast<float>(std::max(1, H * (W / std::max(1, GW))));
+            for (int x = 0; x < GW; ++x) {
+                colSmear[x] = std::min(colSmear[x] / denom, 1600.f) * ccdSmearAmt;
+            }
         }
 
         std::vector<float> tmp(std::max(GW, GH));
@@ -993,13 +1244,20 @@ bool FilmEngine::render(const LinearImage& img, const DevelopParams& params, uin
                         vb += bl;
                     }
 
-                    // Physical Halation (red-orange scatter minus highlight's own core)
+                    // Physical Halation (film red-orange scatter) or CCD Blooming + Vertical Smear
                     if (halAmount > 1e-4f) {
                         int own = ((871 * r + 2929 * g + 296 * b) >> 12) - halThr;
                         float hVal = (own > 0) ? std::max(0.f, rawGlow - static_cast<float>(own)) : rawGlow;
                         vr += static_cast<int>(hVal * halR);
                         vg += static_cast<int>(hVal * halG);
                         vb += static_cast<int>(hVal * halB);
+                    }
+                    if (ccdSmearAmt > 1e-4f) {
+                        float sm = colSmear[gx0] * (1.f - fx) + colSmear[gx1] * fx;
+                        int smi = static_cast<int>(sm);
+                        vr += smi;
+                        vg += smi;
+                        vb += static_cast<int>(sm * 1.12f);
                     }
                 }
 
@@ -1034,20 +1292,33 @@ bool FilmEngine::render(const LinearImage& img, const DevelopParams& params, uin
                 }
 
                 if (doGrain) {
+                    const uint32_t grainSeed = (params.frameSeed != 0u) ? params.frameSeed : img.seed;
                     int l = (rgb[0] * 77 + rgb[1] * 150 + rgb[2] * 29) >> 8;
-                    float weight = static_cast<float>(l * (255 - l)) / 16256.f;
                     uint32_t grainX = static_cast<uint32_t>(x / gSize);
-                    float nLuma = hashGrain(grainX, grainY, img.seed);
-                    int dg = static_cast<int>(nLuma * grainAmp * weight * 2.2f);
-                    if (isMono) {
-                        int v = clampInt(static_cast<int>(rgb[0]) + dg, 0, 255);
-                        rgb[0] = rgb[1] = rgb[2] = static_cast<uint8_t>(v);
-                    } else {
-                        float nChroma = hashGrain(grainX, grainY, img.seed ^ 0x9E3779B9u);
-                        int dc = static_cast<int>(nChroma * grainAmp * weight * 0.45f);
-                        rgb[0] = static_cast<uint8_t>(clampInt(static_cast<int>(rgb[0]) + dg + dc, 0, 255));
+                    float nLuma = hashGrain(grainX, grainY, grainSeed);
+                    if (isCcd) {
+                        // Authentic CCD electronic noise: shadow-weighted dark-current R/B chroma + fine read noise
+                        float shadowW = 0.25f + 0.95f * (1.f - l / 255.f) * (1.f - l / 255.f);
+                        int dg = static_cast<int>(nLuma * grainAmp * shadowW * 1.55f);
+                        float nCr = hashGrain(grainX, grainY, grainSeed ^ 0x9E3779B9u);
+                        float nCb = hashGrain(grainX, grainY, grainSeed ^ 0x85EBCA6Bu);
+                        float cAmp = grainAmp * shadowW * spec.ccdChromaNoise * 0.95f;
+                        rgb[0] = static_cast<uint8_t>(clampInt(static_cast<int>(rgb[0]) + dg + static_cast<int>(nCr * cAmp), 0, 255));
                         rgb[1] = static_cast<uint8_t>(clampInt(static_cast<int>(rgb[1]) + dg, 0, 255));
-                        rgb[2] = static_cast<uint8_t>(clampInt(static_cast<int>(rgb[2]) + dg - dc, 0, 255));
+                        rgb[2] = static_cast<uint8_t>(clampInt(static_cast<int>(rgb[2]) + dg + static_cast<int>(nCb * cAmp), 0, 255));
+                    } else {
+                        float weight = static_cast<float>(l * (255 - l)) / 16256.f;
+                        int dg = static_cast<int>(nLuma * grainAmp * weight * 2.2f);
+                        if (isMono) {
+                            int v = clampInt(static_cast<int>(rgb[0]) + dg, 0, 255);
+                            rgb[0] = rgb[1] = rgb[2] = static_cast<uint8_t>(v);
+                        } else {
+                            float nChroma = hashGrain(grainX, grainY, grainSeed ^ 0x9E3779B9u);
+                            int dc = static_cast<int>(nChroma * grainAmp * weight * 0.45f);
+                            rgb[0] = static_cast<uint8_t>(clampInt(static_cast<int>(rgb[0]) + dg + dc, 0, 255));
+                            rgb[1] = static_cast<uint8_t>(clampInt(static_cast<int>(rgb[1]) + dg, 0, 255));
+                            rgb[2] = static_cast<uint8_t>(clampInt(static_cast<int>(rgb[2]) + dg - dc, 0, 255));
+                        }
                     }
                 }
 
@@ -1081,6 +1352,29 @@ bool FilmEngine::render(const LinearImage& img, const DevelopParams& params, uin
             if (y0 < y1) pool.emplace_back(worker, y0, y1);
         }
         for (auto& th : pool) th.join();
+    }
+
+    // Early-2000s CCD ISP micro-edge sharpening pass (3x3 unsharp mask)
+    if (isCcd && spec.ccdSharpen > 1e-3f && W >= 320 && H >= 240 && intensity > 0.05f) {
+        const float amt = spec.ccdSharpen * intensity;
+        std::vector<uint8_t> copy(outRgba, outRgba + static_cast<size_t>(W) * H * 4);
+        for (int y = 1; y < H - 1; ++y) {
+            const uint8_t* prev = copy.data() + static_cast<size_t>(y - 1) * W * 4;
+            const uint8_t* curr = copy.data() + static_cast<size_t>(y) * W * 4;
+            const uint8_t* next = copy.data() + static_cast<size_t>(y + 1) * W * 4;
+            uint8_t* dst = outRgba + static_cast<size_t>(y) * W * 4;
+            for (int x = 1; x < W - 1; ++x) {
+                const int o = x * 4;
+                for (int c = 0; c < 3; ++c) {
+                    int center = curr[o + c];
+                    int avg = (prev[o + c] + next[o + c] + curr[o - 4 + c] + curr[o + 4 + c]) >> 2;
+                    int diff = center - avg;
+                    if (std::abs(diff) > 3) {
+                        dst[o + c] = static_cast<uint8_t>(clampInt(center + static_cast<int>(diff * amt), 0, 255));
+                    }
+                }
+            }
+        }
     }
 
     return true;

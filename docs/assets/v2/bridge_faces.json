@@ -1,0 +1,34 @@
+{
+  "path": "D:\\LX3-MFilm\\scratch\\v2_work\\bridge.jpg",
+  "baseName": "bridge",
+  "isRaw": false,
+  "sizeBytes": 279336,
+  "previewDims": "1200x800",
+  "cameraModel": "",
+  "exifSummary": "",
+  "captureDate": "'26 12 24",
+  "pairedFiles": [],
+  "faceCount": 4,
+  "faces": [
+    {
+      "x": 0.5959784,
+      "y": 0.44571808,
+      "eyeSpan": 0.014376659
+    },
+    {
+      "x": 0.5142155,
+      "y": 0.46137542,
+      "eyeSpan": 0.014818113
+    },
+    {
+      "x": 0.4320665,
+      "y": 0.42043287,
+      "eyeSpan": 0.014186479
+    },
+    {
+      "x": 0.35932228,
+      "y": 0.44633883,
+      "eyeSpan": 0.014926985
+    }
+  ]
+}

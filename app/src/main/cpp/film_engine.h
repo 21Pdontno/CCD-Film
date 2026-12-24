@@ -8,7 +8,8 @@ namespace lx3 {
 
 constexpr int CINEON_GRID = 33;
 constexpr int CINEON_NGRID = CINEON_GRID * CINEON_GRID * CINEON_GRID;
-constexpr int BUILTIN_FILM_COUNT = 26;
+constexpr int BUILTIN_FILM_COUNT = 43;
+constexpr int CCD_START_INDEX = 32;
 
 struct FilmLookSpec {
     const char* key;
@@ -20,6 +21,11 @@ struct FilmLookSpec {
     float grain;
     float grainSize;
     bool mono;
+    bool isCcd = false;
+    float ccdFwc = 1.0f;          // Full-well capacity highlight ceiling
+    float ccdSmear = 0.0f;        // Vertical CCD shift-register smear
+    float ccdChromaNoise = 0.0f;  // Shadow R/B electronic chroma noise ratio
+    float ccdSharpen = 0.0f;      // Early-2000s ISP micro-edge sharpening
 };
 
 struct CustomCubeLut {
@@ -55,6 +61,7 @@ struct DevelopParams {
     float vignetteScale = 1.0f;    // 0.0 .. 2.0
     int printPaper = 0;            // 0..9 darkroom papers & cinema print stocks
     bool bypassOriginal = false;
+    uint32_t frameSeed = 0u;       // 0 = static img.seed (photo); non-zero = per-frame temporal grain (video)
 };
 
 class FilmEngine {
@@ -76,6 +83,10 @@ public:
     static bool createDownsampled(const LinearImage& src, int maxDim, LinearImage& outMini);
 
     bool render(const LinearImage& img, const DevelopParams& params, uint8_t* outRgba) const;
+    const std::vector<uint8_t>* getBuiltinLut(int index) const {
+        if (index < 0 || index >= BUILTIN_FILM_COUNT) return nullptr;
+        return &builtinLuts_[index];
+    }
 
     static const FilmLookSpec& getLookSpec(int index);
 

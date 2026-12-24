@@ -1,66 +1,58 @@
 package com.lx3.mfilm.nativebridge
 
-import android.graphics.*
-import android.content.Context
-import com.google.mediapipe.framework.image.BitmapImageBuilder
-import com.google.mediapipe.tasks.core.BaseOptions
-import com.google.mediapipe.tasks.vision.facelandmarker.FaceLandmarker
+import com.lx3.mfilm.platform.*
 import com.lx3.mfilm.model.FaceRegion
 import com.lx3.mfilm.model.PhotoAdjustments
-import kotlin.math.*
+
+internal val faceIndices = listOf(33,263,1,61,291,234,454,93,323,132,361,58,288,172,397,136,365)
 
 object PhotoEditor {
-    // Use the ungraded preview once; normalized anchors are reused at export resolution.
-    fun locateFace(context: Context, src: Bitmap): FaceRegion? {
-        val options = FaceLandmarker.FaceLandmarkerOptions.builder()
-            .setBaseOptions(BaseOptions.builder().setModelAssetPath("face_landmarker.task").build())
-            .setNumFaces(1).build()
-        return try { FaceLandmarker.createFromOptions(context,options).use { detector ->
-            val image = BitmapImageBuilder(src.copy(Bitmap.Config.ARGB_8888,false)).build()
-            try {
-                val points = detector.detect(image).faceLandmarks().firstOrNull() ?: return@use null
-                val left = points[33]
-                val right = points[263]
-                val span = hypot(right.x()-left.x(), (right.y()-left.y())*src.height/src.width)
-                FaceRegion((left.x()+right.x())*.5f,(left.y()+right.y())*.5f,span*.72f,
-                    points[172].x(),points[172].y(),points[397].x(),points[397].y())
-            } finally { image.close() }
-        } } catch (error: LinkageError) {
-            // Tasks Vision 0.10.21 supplies ARM binaries. Keep x86 Android usable.
-            val w = (src.width / 2 * 2).coerceAtLeast(2)
-            val small = Bitmap.createBitmap(w,src.height,Bitmap.Config.RGB_565)
-            try {
-                Canvas(small).drawBitmap(src,null,Rect(0,0,w,small.height),Paint(Paint.FILTER_BITMAP_FLAG))
-                val faces = arrayOfNulls<android.media.FaceDetector.Face>(1)
-                android.media.FaceDetector(w,small.height,1).findFaces(small,faces)
-                faces[0]?.let {
-                    val p=PointF(); it.getMidPoint(p)
-                    val span=it.eyesDistance()/w
-                    val x=p.x/w; val y=p.y/small.height
-                    val jawY=y+.65f*it.eyesDistance()/small.height
-                    FaceRegion(x,y,span,x-.76f*span,jawY,x+.76f*span,jawY)
-                }
-            } finally { small.recycle() }
+    fun locateFace(context: Context, src: Bitmap) = PlatformLandmarks.locateFace(context,src)
+
+    // 26 controls followed by 37 floats per face. No landmark data enters saved recipes.
+    private fun FaceRegion?.geometry(): FloatArray {
+        if(this==null) return floatArrayOf()
+        return (listOf(this)+additionalFaces).take(16).flatMap { f ->
+            listOf(f.x,f.y,f.eyeSpan) + if(f.contour.size==34) f.contour else
+                listOf(f.leftJawX,f.leftJawY,f.rightJawX,f.rightJawY)+List(30){0f}
+        }.toFloatArray()
+    }
+
+    private fun List<com.lx3.mfilm.model.LiquifyStroke>.toFloatArray(): FloatArray {
+        if (isEmpty()) return floatArrayOf()
+        val capped = takeLast(64)
+        val out = FloatArray(capped.size * 6)
+        capped.forEachIndexed { idx, s ->
+            val o = idx * 6
+            out[o] = s.startX; out[o + 1] = s.startY
+            out[o + 2] = s.endX; out[o + 3] = s.endY
+            out[o + 4] = s.radius; out[o + 5] = s.strength
         }
+        return out
     }
 
     internal fun renderSource(handle: Long, a: PhotoAdjustments, face: FaceRegion?,
                               original: Boolean, render: (Long, Bitmap) -> Boolean): Bitmap? {
-        val neutral = a.copy(frameX=0f,frameY=0f,frameZoom=1f)==PhotoAdjustments()
-        val prepared = if(original || neutral) handle else nativePrepare(handle,floatArrayOf(
+        val strokes = a.safeLiquifyStrokes
+        val neutral = a.copy(frameX=0f,frameY=0f,frameZoom=1f,liquifyStrokes=strokes)==PhotoAdjustments()
+        val prepared = if(original || neutral) handle else nativePrepareWithLiquify(handle, floatArrayOf(
             a.brightness,a.brilliance,a.contrast,a.saturation,a.vibrance,a.highlights,a.shadows,
-            a.sharpness,a.smooth,face?.x ?: 0f,face?.y ?: 0f,face?.eyeSpan ?: 0f,
-            face?.leftJawX ?: 0f,face?.leftJawY ?: 0f,face?.rightJawX ?: 0f,face?.rightJawY ?: 0f,
-            a.slim,a.waist,a.ratio,a.zoom,a.x,a.y,a.waistX,a.waistY))
+            0f,0f,a.whites,a.blacks,0f,a.fade,0f,0f,0f,
+            a.slim,a.waist,a.ratio,a.zoom,a.x,a.y,a.waistX,a.waistY,0f,a.jawTrim) +
+            face.geometry(), strokes.toFloatArray())
         if(prepared==0L) return null
         try {
             val (w,h)=NativeFilmEngine.getImageSize(prepared) ?: return null
-            val output=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888)
-            if(render(prepared,output)) return output
+            val output=Bitmap.createBitmap(w,h,argbConfig)
+            if(render(prepared,output)) {
+                if(!original) OpenCvOps.applySpatialAdjustments(output, a, face)
+                return output
+            }
             output.recycle()
             return null
         } finally { if(prepared!=handle) NativeFilmEngine.releaseHandle(prepared) }
     }
 
     private external fun nativePrepare(handle:Long, parameters:FloatArray):Long
+    private external fun nativePrepareWithLiquify(handle:Long, parameters:FloatArray, liquify:FloatArray):Long
 }

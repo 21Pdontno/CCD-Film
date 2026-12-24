@@ -2,7 +2,7 @@
 
 CCD Darkroom builds upon the work of several open-source photography and Android projects:
 
-1. **LibRaw (0.21.3)**
+1. **LibRaw (0.22.3)**
    - Upstream: https://github.com/LibRaw/LibRaw
    - License: LGPL-2.1 / CDDL-1.0
    - Usage: Native C++ RAW image decoding and embedded thumbnail extraction.
@@ -32,3 +32,13 @@ CCD Darkroom builds upon the work of several open-source photography and Android
 8. **Design references** — [GPUPixel contour warp](https://github.com/pixpark/gpupixel/blob/main/src/filter/face_reshape_filter.cc) informed the localized jaw adjustment. [OpenPS adjustment controls](https://github.com/AkatsukiRika/OpenPS/blob/main/OpenPS/app/src/main/java/com/akatsukirika/openps/repo/AdjustFunctionRepo.kt) informed the edit panel. CCD-Film implements its own processing and UI for these controls.
 
 Test fixture: *Lisa Weber*, Jeremiah Gurney, Boston Public Library, Philip Hale Photograph Collection. The public-domain scan was resized for the Android instrumentation test. [Source and rights](https://commons.wikimedia.org/wiki/File:Lisa_Weber_(BPL_Hale_Coll).jpg).
+
+9. **Independent JPEG Group, release 10**. This software is based in part on the work of the Independent JPEG Group. Android uses IJG for JPEG-compressed image data inside RAW files. [Source and license in README](https://www.ijg.org/files/jpegsrc.v10.tar.gz).
+
+10. **Windows x64** uses Compose Multiplatform and Skiko (JetBrains), Kotlin and kotlinx.coroutines, Gson, metadata-extractor, OpenJDK, LibRaw 0.22.3, OpenCV (`org.openpnp:opencv:4.9.0-0`), Model Context Protocol Kotlin SDK (`io.modelcontextprotocol:kotlin-sdk:0.4.0`), TwelveMonkeys ImageIO (`3.15.3`), Apache Commons Imaging (`1.0.0-alpha6`), Jetpack DataStore (`1.1.4`), Coil 3 (`3.1.0`), and the MediaPipe Tasks 0.10.33 Python Vision API with the model listed above.
+11. **Additional vendored open-source modules**:
+    - **`aras-p/smol-cube`** (MIT / Unlicense) — `.cube` 3D-LUT parser (`app/src/main/cpp/third_party/smol-cube/`).
+    - **`pixpark/gpupixel`** (Apache-2.0) — `curveWarp` face contour reshaping algorithm (`app/src/main/cpp/third_party/gpupixel/`).
+    - **`magnusja/libaums`** (Apache-2.0) — patched `ScsiBlockDevice.kt` resolving upstream Issue #410 (`newLimit > capacity`).
+    - **OpenCV** (Apache-2.0) — Android `org.opencv:opencv:4.12.0` & Desktop `org.openpnp:opencv:4.9.0-0` for chroma denoising, bilateral skin smoothing, clarity, sharpening, focus/exposure metrics, and perceptual hashes.
+    - **ZXing Core** (Apache-2.0) — `com.google.zxing:core:3.5.3` for standards-compliant QR codes on shareable recipe cards.

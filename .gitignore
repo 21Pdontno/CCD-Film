@@ -10,3 +10,11 @@ app/src/main/cpp/third_party/LibRaw/
 
 .cxx/
 app/.cxx/
+app/src/main/cpp/third_party/LibRaw-0.22.3/
+app/src/main/cpp/third_party/jpeg-10/
+desktop/build/
+desktop/.gradle/
+desktop/.kotlin/
+desktop/native/build/
+**/*.pyc
+__pycache__/

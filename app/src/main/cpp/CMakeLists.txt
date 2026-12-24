@@ -4,13 +4,41 @@ project(lx3mfilm LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-set(LIBRAW_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/LibRaw)
+set(LIBRAW_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/LibRaw-0.22.3)
+
+# The original NO_JPEG build rejected some Kodak files and lossy JPEG DNGs.
+set(JPEG_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/jpeg-10)
+if(NOT EXISTS "${JPEG_DIR}/jpeglib.h")
+    include(FetchContent)
+    FetchContent_Declare(ijg
+        URL https://www.ijg.org/files/jpegsrc.v10.tar.gz
+        URL_HASH SHA256=8b9eaa13242690ebd03e1728ab1edf97a81a78ed6e83624d493655f31ac95ab5)
+    FetchContent_MakeAvailable(ijg)
+    set(JPEG_DIR ${ijg_SOURCE_DIR})
+endif()
+configure_file(${JPEG_DIR}/jconfig.txt ${CMAKE_CURRENT_BINARY_DIR}/jconfig.h COPYONLY)
+set(JPEG_SOURCES
+    jaricom.c jcapimin.c jcapistd.c jcarith.c jccoefct.c jccolor.c jcdctmgr.c
+    jchuff.c jcinit.c jcmainct.c jcmarker.c jcmaster.c jcomapi.c jcparam.c
+    jcprepct.c jcsample.c jctrans.c jdapimin.c jdapistd.c jdarith.c jdatadst.c
+    jdatasrc.c jdcoefct.c jdcolor.c jddctmgr.c jdhuff.c jdinput.c jdmainct.c
+    jdmarker.c jdmaster.c jdmerge.c jdpostct.c jdsample.c jdtrans.c jerror.c
+    jfdctflt.c jfdctfst.c jfdctint.c jidctflt.c jidctfst.c jidctint.c jquant1.c
+    jquant2.c jutils.c jmemmgr.c jmemnobs.c)
+list(TRANSFORM JPEG_SOURCES PREPEND "${JPEG_DIR}/")
+add_library(ijg_static STATIC ${JPEG_SOURCES})
+target_include_directories(ijg_static PUBLIC ${JPEG_DIR} ${CMAKE_CURRENT_BINARY_DIR})
+target_compile_options(ijg_static PRIVATE -O3 -w)
 
 set(LIBRAW_SOURCES
     ${LIBRAW_DIR}/src/libraw_c_api.cpp
     ${LIBRAW_DIR}/src/libraw_datastream.cpp
     ${LIBRAW_DIR}/src/decoders/canon_600.cpp
     ${LIBRAW_DIR}/src/decoders/crx.cpp
+    ${LIBRAW_DIR}/src/decoders/pana8.cpp
+    ${LIBRAW_DIR}/src/decoders/sonycc.cpp
+    ${LIBRAW_DIR}/src/decoders/olympus14.cpp
+    ${LIBRAW_DIR}/src/decompressors/losslessjpeg.cpp
     ${LIBRAW_DIR}/src/decoders/decoders_dcraw.cpp
     ${LIBRAW_DIR}/src/decoders/decoders_libraw_dcrdefs.cpp
     ${LIBRAW_DIR}/src/decoders/decoders_libraw.cpp
@@ -90,14 +118,16 @@ target_compile_definitions(raw_static PRIVATE
     LIBRAW_NOTHREADS
     NO_JASPER
     NO_LCMS
-    NO_JPEG
+    USE_JPEG
     USE_ZLIB
 )
+target_link_libraries(raw_static PUBLIC ijg_static)
 target_compile_options(raw_static PRIVATE -O3 -w -fexceptions)
 
 add_library(lx3mfilm SHARED
     film_engine.cpp
     jni_bridge.cpp
+    third_party/smol-cube/smol_cube.cpp
 )
 
 target_include_directories(lx3mfilm PRIVATE
@@ -105,6 +135,7 @@ target_include_directories(lx3mfilm PRIVATE
     ${LIBRAW_DIR}
 )
 
+target_compile_definitions(lx3mfilm PRIVATE NO_FLOAT_FROM_CHARS_HERE)
 target_compile_options(lx3mfilm PRIVATE -O3 -Wall -Wextra -Wno-unused-parameter -fexceptions)
 
 find_library(log-lib log)
