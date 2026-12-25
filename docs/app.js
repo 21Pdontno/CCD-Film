@@ -3,24 +3,42 @@
    ========================================================================== */
 
 (() => {
+  const IS_EN = (document.documentElement.lang || "").toLowerCase().startsWith("en");
   const RELEASE_BASE = "https://github.com/21Pdontno/CCD-Film/releases/latest/download";
   const isLocalFile = window.location.protocol === "file:";
-  const DOWNLOADS = {
-    android: {
-      label: "立即下载 Android 版",
-      alt: "下载 Windows 桌面版",
-      meta: "Android 8.0+ · 153 MB · 本地离线免登录 · 原卡只读 · 免费开源",
-      url: isLocalFile ? "../../deliverables/CCD-Film-Android.apk" : `${RELEASE_BASE}/CCD-Film-Android.apk`,
-      filename: "CCD-Film-Android.apk"
-    },
-    windows: {
-      label: "立即下载 Windows 版",
-      alt: "下载 Android 安装包 (.apk)",
-      meta: "Windows 10/11 x64 · 绿色便携免安装 · 本地离线 · 免费开源",
-      url: isLocalFile ? "../../deliverables/CCD-Film-Windows-x64.zip" : `${RELEASE_BASE}/CCD-Film-Windows-x64.zip`,
-      filename: "CCD-Film-Windows-x64.zip"
-    }
-  };
+  const DOWNLOADS = IS_EN
+    ? {
+        android: {
+          label: "Download for Android",
+          alt: "Download Windows Portable (.zip)",
+          meta: "Android 8.0+ · 153 MB · 100% Offline · Read-Only SD · Open Source",
+          url: isLocalFile ? "../../deliverables/CCD-Film-Android.apk" : `${RELEASE_BASE}/CCD-Film-Android.apk`,
+          filename: "CCD-Film-Android.apk"
+        },
+        windows: {
+          label: "Download for Windows",
+          alt: "Download Android APK (.apk)",
+          meta: "Windows 10/11 x64 · Portable ZIP · 100% Offline · Open Source",
+          url: isLocalFile ? "../../deliverables/CCD-Film-Windows-x64.zip" : `${RELEASE_BASE}/CCD-Film-Windows-x64.zip`,
+          filename: "CCD-Film-Windows-x64.zip"
+        }
+      }
+    : {
+        android: {
+          label: "立即下载 Android 版",
+          alt: "下载 Windows 桌面版",
+          meta: "Android 8.0+ · 153 MB · 本地离线免登录 · 原卡只读 · 免费开源",
+          url: isLocalFile ? "../../deliverables/CCD-Film-Android.apk" : `${RELEASE_BASE}/CCD-Film-Android.apk`,
+          filename: "CCD-Film-Android.apk"
+        },
+        windows: {
+          label: "立即下载 Windows 版",
+          alt: "下载 Android 安装包 (.apk)",
+          meta: "Windows 10/11 x64 · 绿色便携免安装 · 本地离线 · 免费开源",
+          url: isLocalFile ? "../../deliverables/CCD-Film-Windows-x64.zip" : `${RELEASE_BASE}/CCD-Film-Windows-x64.zip`,
+          filename: "CCD-Film-Windows-x64.zip"
+        }
+      };
 
   const isAndroid = /Android/i.test(navigator.userAgent);
   const primaryKey = isAndroid ? "android" : "windows";
@@ -76,7 +94,8 @@
 
     document.querySelectorAll("[data-dl]").forEach((el) => {
       el.addEventListener("click", () => {
-        showToast(`正在开始下载：${el.getAttribute("download") || "CCD-Film"}`);
+        const fname = el.getAttribute("download") || "CCD-Film";
+        showToast(IS_EN ? `Starting download: ${fname}` : `正在开始下载：${fname}`);
       });
     });
   }
@@ -240,10 +259,14 @@
       if (devEyebrow && devHeadline) {
         if (devT > 0.62) {
           devEyebrow.textContent = "ACT III · ANALOG PRINT READY";
-          devHeadline.textContent = "显影完成，每一张旅拍都有耐看的胶片质感";
+          devHeadline.textContent = IS_EN
+            ? "Developed — authentic analog look on every travel shot"
+            : "显影完成，每一张旅拍都有耐看的胶片质感";
         } else {
           devEyebrow.textContent = "ACT II · LINEAR DARKROOM DEVELOPING";
-          devHeadline.textContent = "老相机的原始噪点，正是银盐颗粒的底色";
+          devHeadline.textContent = IS_EN
+            ? "Classic CCD sensor noise is the soul of real film grain"
+            : "老相机的原始噪点，正是银盐颗粒的底色";
         }
       }
 
@@ -319,57 +342,57 @@
 
   // ---------- 3. Interactive Online Darkroom Studio (With Frame Pan + Zoom!) ----------
   const FRAMES = {
-    none: { label: "无边框原画", file: null },
+    none: { label: IS_EN ? "Borderless" : "无边框原画", file: null },
     polaroid_600: {
-      label: "拍立得 600",
+      label: IS_EN ? "Polaroid 600" : "拍立得 600",
       file: "assets/v2/frames/polaroid_600.png",
       rect: { left: 0.0648, top: 0.0521, right: 0.9352, bottom: 0.7448 }
     },
     instax_mini: {
-      label: "Instax 拍立得",
+      label: IS_EN ? "Instax Frame" : "Instax 拍立得",
       file: "assets/v2/frames/instax_mini.png",
       rect: { left: 0.0673, top: 0.0801, right: 0.9291, bottom: 0.8301 }
     },
     film_35mm: {
-      label: "35mm 胶片齿孔",
+      label: IS_EN ? "35mm Film Strip" : "35mm 胶片齿孔",
       file: "assets/v2/frames/film_35mm.png",
       rect: { left: 0.0248, top: 0.1346, right: 0.9784, bottom: 0.8690 }
     },
     slide_mount: {
-      label: "35mm 幻灯片",
+      label: IS_EN ? "35mm E-6 Slide" : "35mm 幻灯片",
       file: "assets/v2/frames/slide_mount.png",
       rect: { left: 0.2344, top: 0.3203, right: 0.7646, bottom: 0.6807 }
     },
     albumen_card: {
-      label: "复古名片相纸",
+      label: IS_EN ? "Vintage Card" : "复古名片相纸",
       file: "assets/v2/frames/albumen_card.png",
       rect: { left: 0.035, top: 0.019, right: 0.967, bottom: 0.903 }
     }
   };
 
   const SCENES = {
-    umbrella: { label: "海边橙伞" },
-    coffee: { label: "窗光咖啡" },
-    ocean_duo: { label: "海边好友" },
-    kyoto: { label: "京都古塔" },
-    tokyo: { label: "晴空东京" },
-    bridge: { label: "古桥合影" },
-    coast: { label: "海边晴日" },
-    canyon: { label: "公路独行" }
+    umbrella: { label: IS_EN ? "Orange Umbrella" : "海边橙伞" },
+    coffee: { label: IS_EN ? "Window Coffee" : "窗光咖啡" },
+    ocean_duo: { label: IS_EN ? "Dusk by the Sea" : "海边好友" },
+    kyoto: { label: IS_EN ? "Kyoto Pagoda" : "京都古塔" },
+    tokyo: { label: IS_EN ? "Tokyo Skyline" : "晴空东京" },
+    bridge: { label: IS_EN ? "Bridge Portrait" : "古桥合影" },
+    coast: { label: IS_EN ? "Sunny Coast" : "海边晴日" },
+    canyon: { label: IS_EN ? "Open Highway" : "公路独行" }
   };
 
   const STOCK_GROUPS = {
     FILM: [
-      { slug: "portra400", name: "Kodak Portra 400", desc: "温润人像与自然肤色", color: "#d6a45b", css: "contrast(1.03) saturate(1.06) sepia(0.08)" },
-      { slug: "gold200", name: "Kodak Gold 200", desc: "温暖金黄的日常回忆", color: "#e0b338", css: "contrast(1.06) saturate(1.12) sepia(0.14)" },
-      { slug: "pro400h", name: "Fujifilm Pro 400H", desc: "通透薄荷青与日系空气感", color: "#4da37c", css: "contrast(0.98) saturate(1.04) hue-rotate(-6deg)" },
-      { slug: "cinestill800t", name: "CineStill 800T", desc: "电影灯光青蓝与夜色红晕", color: "#c9463d", css: "contrast(1.1) saturate(1.14) hue-rotate(-10deg)" },
-      { slug: "velvia100", name: "Fujifilm Velvia 100", desc: "反转片高反差与浓郁风景", color: "#7a58b8", css: "contrast(1.15) saturate(1.24)" },
-      { slug: "trix400", name: "Kodak Tri-X 400", desc: "硬朗银盐黑白与纪实颗粒", color: "#71717a", css: "grayscale(1) contrast(1.2)" }
+      { slug: "portra400", name: "Kodak Portra 400", desc: IS_EN ? "Warm portraits & natural skin tones" : "温润人像与自然肤色", color: "#d6a45b", css: "contrast(1.03) saturate(1.06) sepia(0.08)" },
+      { slug: "gold200", name: "Kodak Gold 200", desc: IS_EN ? "Golden-hour warmth & nostalgia" : "温暖金黄的日常回忆", color: "#e0b338", css: "contrast(1.06) saturate(1.12) sepia(0.14)" },
+      { slug: "pro400h", name: "Fujifilm Pro 400H", desc: IS_EN ? "Airy mint-cyan Japanese daylight" : "通透薄荷青与日系空气感", color: "#4da37c", css: "contrast(0.98) saturate(1.04) hue-rotate(-6deg)" },
+      { slug: "cinestill800t", name: "CineStill 800T", desc: IS_EN ? "Tungsten cyan & crimson halation" : "电影灯光青蓝与夜色红晕", color: "#c9463d", css: "contrast(1.1) saturate(1.14) hue-rotate(-10deg)" },
+      { slug: "velvia100", name: "Fujifilm Velvia 100", desc: IS_EN ? "Vivid slide contrast for landscapes" : "反转片高反差与浓郁风景", color: "#7a58b8", css: "contrast(1.15) saturate(1.24)" },
+      { slug: "trix400", name: "Kodak Tri-X 400", desc: IS_EN ? "Classic punchy B&W silver grain" : "硬朗银盐黑白与纪实颗粒", color: "#71717a", css: "grayscale(1) contrast(1.2)" }
     ],
     CCD: [
-      { slug: "ccd_lx3", name: "Panasonic LX3 CCD", desc: "徕卡微反差与通透街头", color: "#52525b", css: "contrast(1.08) saturate(1.05)" },
-      { slug: "ccd_ixus70", name: "Canon IXUS 70 CCD", desc: "清透千禧冷白皮氛围", color: "#7892b5", css: "brightness(1.05) contrast(1.04) saturate(0.96)" }
+      { slug: "ccd_lx3", name: "Panasonic LX3 CCD", desc: IS_EN ? "Leica micro-contrast street tone" : "徕卡微反差与通透街头", color: "#52525b", css: "contrast(1.08) saturate(1.05)" },
+      { slug: "ccd_ixus70", name: "Canon IXUS 70 CCD", desc: IS_EN ? "Crisp Y2K cool-porcelain glow" : "清透千禧冷白皮氛围", color: "#7892b5", css: "brightness(1.05) contrast(1.04) saturate(0.96)" }
     ]
   };
 
@@ -478,9 +501,9 @@
 
     const readout = document.getElementById("stageRecipeReadout");
     if (readout) {
-      const sceneName = state.customImg ? "我的本地照片" : SCENES[state.scene].label;
+      const sceneName = state.customImg ? (IS_EN ? "My Local Photo" : "我的本地照片") : SCENES[state.scene].label;
       readout.innerHTML = state.compareOrig
-        ? `<strong>原片直出</strong> · ${sceneName}`
+        ? `<strong>${IS_EN ? "Original RAW" : "原片直出"}</strong> · ${sceneName}`
         : `<strong>${stockMeta.name}</strong> · ${frameMeta.label} · ${sceneName}`;
     }
   }
@@ -540,7 +563,7 @@
     if (resetBtn) {
       resetBtn.addEventListener("click", () => {
         resetPanZoom();
-        showToast("已复位框内照片构图");
+        showToast(IS_EN ? "In-frame composition reset" : "已复位框内照片构图");
       });
     }
   }
@@ -594,7 +617,9 @@
           resetPanZoom();
           document.querySelectorAll("[data-scene]").forEach((b) => b.classList.remove("active"));
           renderStudio(true);
-          showToast("已载入你的照片（本地处理不上传），可直接在框内拖动构图");
+          showToast(IS_EN
+            ? "Photo loaded locally (never uploaded) — drag inside the frame to recompose"
+            : "已载入你的照片（本地处理不上传），可直接在框内拖动构图");
         };
         im.src = reader.result;
       };
@@ -701,9 +726,11 @@
         a.download = `CCD-Film-${state.stock}-${state.frame}.jpg`;
         a.href = off.toDataURL("image/jpeg", 0.92);
         a.click();
-        showToast("已按你当前的框内构图保存成片");
+        showToast(IS_EN ? "Print saved with your exact in-frame crop" : "已按你当前的框内构图保存成片");
       } catch {
-        showToast("本地 file:// 打开受浏览器导出限制，部署到线上后可直接保存成片");
+        showToast(IS_EN
+          ? "Local file:// export is restricted by browser; works directly on the hosted site"
+          : "本地 file:// 打开受浏览器导出限制，部署到线上后可直接保存成片");
       }
     });
   }
@@ -719,53 +746,101 @@
   });
 
   // ---------- 5. Interactive Visual 5-Step Darkroom Pipeline Walkthrough ----------
-  const PIPE_STEPS = [
-    {
-      badge: "STEP 01 / 05 · 16-BIT 线性解原片",
-      img: "assets/v2/pipeline/step1_raw.jpg",
-      meters: [
-        { k: "解码位深", v: "16-bit 线性" },
-        { k: "算法涂抹", v: "0% 原始保留" },
-        { k: "SD 卡权限", v: "只读保护" }
+  const PIPE_STEPS = IS_EN
+    ? [
+        {
+          badge: "STEP 01 / 05 · 16-BIT LINEAR RAW DECODE",
+          img: "assets/v2/pipeline/step1_raw.jpg",
+          meters: [
+            { k: "Bit Depth", v: "16-bit Linear" },
+            { k: "AI Smearing", v: "0% Untouched" },
+            { k: "SD Access", v: "Read-Only Safe" }
+          ]
+        },
+        {
+          badge: "STEP 02 / 05 · TONE & WHITE BALANCE",
+          img: "assets/v2/pipeline/step2_tone.jpg",
+          meters: [
+            { k: "Exposure", v: "+0.25 EV" },
+            { k: "HL / Shadow", v: "-35 / +32" },
+            { k: "Temp / Sat", v: "+18 / +18" }
+          ]
+        },
+        {
+          badge: "STEP 03 / 05 · CIELAB CHROMA DENOISE",
+          img: "assets/v2/pipeline/step3_denoise.jpg",
+          meters: [
+            { k: "Chroma NR", v: "72%" },
+            { k: "Luma Grain Kept", v: "98.2%" },
+            { k: "Clarity / Sharp", v: "+28 / +26" }
+          ]
+        },
+        {
+          badge: "STEP 04 / 05 · FILM & PRINT PAPER",
+          img: "assets/v2/pipeline/step4_film.jpg",
+          meters: [
+            { k: "Film Stock", v: "Kodak Gold 200" },
+            { k: "Print Paper", v: "Vision 2383" },
+            { k: "Strength", v: "92%" }
+          ]
+        },
+        {
+          badge: "STEP 05 / 05 · OPTICAL DARKROOM FINISH",
+          img: "assets/v2/pipeline/step5_optics.jpg",
+          meters: [
+            { k: "Halation", v: "68%" },
+            { k: "Bloom Glow", v: "55%" },
+            { k: "Silver Grain", v: "85%" }
+          ]
+        }
       ]
-    },
-    {
-      badge: "STEP 02 / 05 · 影调与色彩找回",
-      img: "assets/v2/pipeline/step2_tone.jpg",
-      meters: [
-        { k: "曝光补偿", v: "+0.25 EV" },
-        { k: "高光 / 阴影", v: "-35 / +32" },
-        { k: "色温 / 饱和", v: "+18 / +18" }
-      ]
-    },
-    {
-      badge: "STEP 03 / 05 · 去彩噪留颗粒",
-      img: "assets/v2/pipeline/step3_denoise.jpg",
-      meters: [
-        { k: "CIELAB 去彩噪", v: "72%" },
-        { k: "保留明暗颗粒", v: "98.2%" },
-        { k: "清晰 / 锐化", v: "+28 / +26" }
-      ]
-    },
-    {
-      badge: "STEP 04 / 05 · 胶片与相纸显影",
-      img: "assets/v2/pipeline/step4_film.jpg",
-      meters: [
-        { k: "所选胶片", v: "Kodak Gold 200" },
-        { k: "暗房相纸", v: "Vision 2383" },
-        { k: "显影强度", v: "92%" }
-      ]
-    },
-    {
-      badge: "STEP 05 / 05 · 光学暗房氛围",
-      img: "assets/v2/pipeline/step5_optics.jpg",
-      meters: [
-        { k: "高光红晕", v: "68%" },
-        { k: "柔光 Bloom", v: "55%" },
-        { k: "银盐颗粒", v: "85%" }
-      ]
-    }
-  ];
+    : [
+        {
+          badge: "STEP 01 / 05 · 16-BIT 线性解原片",
+          img: "assets/v2/pipeline/step1_raw.jpg",
+          meters: [
+            { k: "解码位深", v: "16-bit 线性" },
+            { k: "算法涂抹", v: "0% 原始保留" },
+            { k: "SD 卡权限", v: "只读保护" }
+          ]
+        },
+        {
+          badge: "STEP 02 / 05 · 影调与色彩找回",
+          img: "assets/v2/pipeline/step2_tone.jpg",
+          meters: [
+            { k: "曝光补偿", v: "+0.25 EV" },
+            { k: "高光 / 阴影", v: "-35 / +32" },
+            { k: "色温 / 饱和", v: "+18 / +18" }
+          ]
+        },
+        {
+          badge: "STEP 03 / 05 · 去彩噪留颗粒",
+          img: "assets/v2/pipeline/step3_denoise.jpg",
+          meters: [
+            { k: "CIELAB 去彩噪", v: "72%" },
+            { k: "保留明暗颗粒", v: "98.2%" },
+            { k: "清晰 / 锐化", v: "+28 / +26" }
+          ]
+        },
+        {
+          badge: "STEP 04 / 05 · 胶片与相纸显影",
+          img: "assets/v2/pipeline/step4_film.jpg",
+          meters: [
+            { k: "所选胶片", v: "Kodak Gold 200" },
+            { k: "暗房相纸", v: "Vision 2383" },
+            { k: "显影强度", v: "92%" }
+          ]
+        },
+        {
+          badge: "STEP 05 / 05 · 光学暗房氛围",
+          img: "assets/v2/pipeline/step5_optics.jpg",
+          meters: [
+            { k: "高光红晕", v: "68%" },
+            { k: "柔光 Bloom", v: "55%" },
+            { k: "银盐颗粒", v: "85%" }
+          ]
+        }
+      ];
 
   function initPipelineWorkbench() {
     const imgEl = document.getElementById("pipeStageImg");
@@ -803,7 +878,7 @@
         clearInterval(playTimer);
         playTimer = null;
       }
-      if (autoBtn) autoBtn.textContent = "▶ 自动演示 5 步过程";
+      if (autoBtn) autoBtn.textContent = IS_EN ? "▶ Auto-Play 5 Steps" : "▶ 自动演示 5 步过程";
     }
 
     rows.forEach((btn) => {
@@ -819,7 +894,7 @@
           stopAuto();
           return;
         }
-        autoBtn.textContent = "❚❚ 停止演示";
+        autoBtn.textContent = IS_EN ? "❚❚ Stop Demo" : "❚❚ 停止演示";
         setStep(0);
         playTimer = setInterval(() => {
           if (currentStep >= PIPE_STEPS.length - 1) {
@@ -844,16 +919,24 @@
       const row = document.querySelector(`[data-face-row="${idx}"]`);
       if (pin) {
         pin.classList.toggle("skipped", !on);
-        pin.querySelector(".face-pin-badge").textContent = on ? `人像 ${idx + 1} · 微调` : `人像 ${idx + 1} · 跳过`;
+        pin.querySelector(".face-pin-badge").textContent = IS_EN
+          ? (on ? `Face ${idx + 1} · On` : `Face ${idx + 1} · Skip`)
+          : (on ? `人像 ${idx + 1} · 微调` : `人像 ${idx + 1} · 跳过`);
       }
       if (row) {
         row.classList.toggle("skipped", !on);
         row.classList.toggle("active", on);
-        row.querySelector(".face-status").textContent = on ? "已选中微调" : "保持原样";
+        row.querySelector(".face-status").textContent = IS_EN
+          ? (on ? "Refining" : "Original")
+          : (on ? "已选中微调" : "保持原样");
       }
     });
     const summary = document.getElementById("faceSummary");
-    if (summary) summary.textContent = `当前检出 4 张真实人脸，已选中 ${activeCount} 位进行自然人像微调`;
+    if (summary) {
+      summary.textContent = IS_EN
+        ? `4 real faces detected · ${activeCount} selected for natural portrait refinement`
+        : `当前检出 4 张真实人脸，已选中 ${activeCount} 位进行自然人像微调`;
+    }
   }
 
   document.querySelectorAll("[data-face-pin], [data-face-row]").forEach((el) => {
@@ -902,7 +985,9 @@
     copyTokenBtn.addEventListener("click", () => {
       const tok = "CCDFILM1:eJyrVkrLzMnJzEsx1lEqLkksKklVslIKSk3OL8hJVQIAf5kJAQ==";
       navigator.clipboard?.writeText(tok).catch(() => {});
-      showToast("已复制跨端配方口令，可直接发微信在手机/电脑互通");
+      showToast(IS_EN
+        ? "Recipe code copied — paste in Android or Windows for identical output"
+        : "已复制跨端配方口令，可直接发微信在手机/电脑互通");
     });
   }
 

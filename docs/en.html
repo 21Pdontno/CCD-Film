@@ -1,0 +1,874 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CCD-Film — Every Old CCD, Reborn in Silver Halide</title>
+  <meta name="description" content="An all-in-one offline film darkroom for classic CCD and digital cameras on Android & Windows. Direct USB/SD RAW decoding, 32 film stocks, 10 darkroom print papers, 11 classic CCDs, and real Polaroid & 35mm borders." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600;700&family=Playfair+Display:ital,wght@0,600;0,800;1,500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+  <style>
+    :root {
+      --font-serif: "Playfair Display", Georgia, serif;
+      --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    .cover-title .t-light { font-size: clamp(2.1rem, 3.6vw, 3.5rem); font-weight: 600; }
+    .cover-title .t-bold { font-size: clamp(2.8rem, 5.0vw, 4.7rem); font-weight: 800; }
+    @media (max-width: 720px) {
+      .cover-title .t-light { font-size: 1.65rem; }
+      .cover-title .t-bold { font-size: 2.25rem; }
+    }
+  </style>
+</head>
+<body>
+  <!-- Floating Cotton-Paper Pill Navbar -->
+  <header class="nav" id="topNav">
+    <a href="#hero" class="nav-brand">
+      <span class="brand-lens" aria-hidden="true"></span>
+      <span>CCD-Film</span>
+    </a>
+
+    <nav class="nav-menu" aria-label="Main navigation">
+      <a href="#painpoint">Why CCD-Film</a>
+      <a href="#gallery">Gallery</a>
+      <a href="#studio">Online Darkroom</a>
+      <a href="#canisters">Films &amp; Papers</a>
+      <a href="#portrait">Portrait &amp; Workflow</a>
+    </nav>
+
+    <div class="nav-right">
+      <a href="index.html" class="nav-lang" title="切换至简体中文" aria-label="切换至简体中文">中文</a>
+      <a href="#download" id="navPrimaryDl" class="nav-dl" data-dl>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        <span>Download</span>
+      </a>
+    </div>
+  </header>
+
+  <main>
+    <!-- ===================================================================
+         1. Three-Act Editorial Darkroom Opening Cinema
+         =================================================================== -->
+    <section class="cinema-hero" id="hero">
+      <div class="cinema-sticky" id="cinemaSticky">
+        <div class="darkroom-backdrop" id="darkroomBackdrop" aria-hidden="true"></div>
+
+        <!-- Act 1: Editorial Monograph Cover Spread -->
+        <div class="cover-spread" id="coverSpread">
+          <div class="spread-folio top" id="spreadFolioTop" aria-hidden="true">
+            <span>N° 04 · ANALOG DARKROOM</span>
+            <span>32 FILM STOCKS · 10 PRINT PAPERS · 11 CCDS</span>
+          </div>
+
+          <div class="wrap spread-grid">
+            <div class="cover-left" id="coverLeft">
+              <p class="cover-eyebrow">OFFLINE FILM DARKROOM · ANDROID &amp; WINDOWS</p>
+
+              <h1 class="cover-title">
+                <span class="t-line t-light">Give Every Old Camera</span>
+                <span class="t-line t-bold">a <span class="t-accent">Film<svg class="brush-underline" viewBox="0 0 180 16" fill="none" aria-hidden="true"><path d="M4 11C44 5 126 3 176 9" stroke="#B63A32" stroke-width="4.2" stroke-linecap="round" opacity="0.55"/></svg></span> Rebirth<span class="t-punct">.</span></span>
+                <span class="t-en">Every Old CCD, Reborn in Silver Halide.</span>
+              </h1>
+
+              <p class="cover-sub">
+                Classic 2000s CCD sensors preserve <strong>raw, un-smeared organic noise</strong> that brings analog silver grain to life. Plug in a card reader to decode proprietary RAWs, apply 32 film stocks, 10 print papers, and real Polaroid frames — 100% offline.
+              </p>
+
+              <div class="cover-cta-row">
+                <a id="heroPrimaryDl" class="btn-shutter" href="#download" data-dl>
+                  <span class="shutter-ring" aria-hidden="true"></span>
+                  <span class="dl-label">Download Latest</span>
+                </a>
+                <a id="heroSecondaryDl" class="btn-paper" href="#download" data-dl>Switch Platform</a>
+                <a class="btn-ghost-link" href="#studio">Try Online Darkroom →</a>
+              </div>
+
+              <div class="cover-meta-note" id="heroMetaNote">
+                Windows 10/11 x64 · Android 8.0+ · 100% Offline · Read-Only SD · Open Source
+              </div>
+            </div>
+
+            <div class="cover-desk" id="coverDesk">
+              <div class="desk-filmstrip" id="deskFilmstrip" aria-hidden="true">
+                <div class="df-frame"><img src="assets/v2/tokyo_gold200.jpg" alt="" /><span>24A</span></div>
+                <div class="df-frame"><img src="assets/v2/kyoto_pro400h.jpg" alt="" /><span>25A</span></div>
+                <div class="df-frame"><img src="assets/v2/overpass_gold200.jpg" alt="" /><span>26A</span></div>
+              </div>
+
+              <figure class="desk-card back-top" id="deskBackTop" aria-hidden="true">
+                <span class="washi-tape tape-stripe"></span>
+                <img src="assets/v2/coffee_gold200.jpg" alt="" />
+                <figcaption>Gold 200 · Window</figcaption>
+              </figure>
+
+              <figure class="desk-card back-bottom" id="deskBackBottom" aria-hidden="true">
+                <span class="washi-tape tape-kraft"></span>
+                <img src="assets/v2/village_pro400h.jpg" alt="" />
+                <figcaption>Pro 400H · Coast</figcaption>
+              </figure>
+
+              <figure class="desk-card front-hero" id="deskFrontHero" role="button" tabindex="0" title="Click to flip to the next real film print">
+                <span class="washi-tape tape-cream"></span>
+                <div class="front-photo-frame">
+                  <img id="coverHeroImg" src="assets/v2/umbrella_portra400.jpg" alt="Seaside Orange Umbrella rendered in Kodak Portra 400" />
+                </div>
+                <figcaption>
+                  <span class="hand-script" id="coverHeroTitle">Orange Umbrella</span>
+                  <span class="front-stock-tag" id="coverHeroStock">PORTRA 400 · 01/04 ↻</span>
+                </figcaption>
+              </figure>
+
+              <img class="desk-canister" id="deskCanister" src="assets/v2/canisters/sf_portra400.webp" alt="" aria-hidden="true" />
+              <div class="desk-stamp" id="deskStamp" aria-hidden="true">
+                <span>RAW</span>
+                <strong>35MM</strong>
+                <span>OFFLINE</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="spread-folio bottom" id="spreadFolioBottom" aria-hidden="true">
+            <span>LOCAL C++17 ENGINE · ZERO CLOUD UPLOAD</span>
+            <span>SCROLL TO DEVELOP ↓</span>
+          </div>
+        </div>
+
+        <!-- Act 2 & Act 3: Darkroom Scroll Developing Stage -->
+        <div class="develop-stage" id="developStage">
+          <div class="develop-header" id="developHeader">
+            <span class="dev-eyebrow" id="devEyebrow">ACT II · LINEAR DARKROOM DEVELOPING</span>
+            <h2 class="dev-headline" id="devHeadline">Classic CCD sensor noise is the soul of real film grain</h2>
+          </div>
+
+          <div class="develop-arena">
+            <figure class="wing-polaroid wing-left" id="wingLeft" aria-hidden="true">
+              <span class="washi-tape tape-cream"></span>
+              <img src="assets/v2/sand_portra400.jpg" alt="" />
+              <figcaption>Summer Beach · Portra 400</figcaption>
+            </figure>
+
+            <figure class="wing-polaroid wing-right" id="wingRight" aria-hidden="true">
+              <span class="washi-tape tape-kraft"></span>
+              <img src="assets/v2/umbrella_portra400.jpg" alt="" />
+              <figcaption>Orange Umbrella · Portra 400</figcaption>
+            </figure>
+
+            <div class="develop-mat" id="developMat">
+              <div class="develop-photo-box">
+                <img class="dev-img-orig" src="assets/v2/overpass_orig.jpg" alt="Camera RAW original sunset underpass" />
+                <img class="dev-img-film" id="devImgFilm" src="assets/v2/overpass_gold200.jpg" alt="Kodak Gold 200 developed print" />
+                <div class="dev-beam" id="devBeam" aria-hidden="true"></div>
+                <span class="dev-tag tag-left" id="devTagLeft">CAMERA RAW · ORIGINAL</span>
+                <span class="dev-tag tag-right" id="devTagRight">KODAK GOLD 200 · DEVELOPED</span>
+              </div>
+              <div class="develop-mat-foot">
+                <span class="hand-script">Sunset Underpass · Local C++17 Engine</span>
+                <span class="mono-meta" id="devMeter">DEVELOPING 0%</span>
+              </div>
+            </div>
+          </div>
+
+          <p class="develop-closing" id="developClosing">
+            No need to pay hype prices for a dedicated camera. Plug any old CCD or digital camera into a card reader and develop authentic film character in one place.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================
+         2. Pain Point Section: Left Tactile Collage + Right Value Props
+         =================================================================== -->
+    <section class="section-paper" id="painpoint">
+      <div class="wrap pain-grid">
+        <div class="pain-collage" id="painCollage">
+          <figure class="collage-card card-main">
+            <span class="washi-tape tape-top" aria-hidden="true"></span>
+            <img src="assets/v2/overpass_gold200.jpg" alt="Sunset Underpass Walk in Kodak Gold 200" loading="lazy" />
+            <figcaption>
+              <span class="hand-script">Golden Hour · Kodak Gold 200</span>
+              <span class="mono-meta">RAW 16-BIT · ORGANIC GRAIN</span>
+            </figcaption>
+          </figure>
+
+          <figure class="collage-card card-side">
+            <span class="washi-tape tape-corner" aria-hidden="true"></span>
+            <img src="assets/v2/coffee_gold200.jpg" alt="Window Light Coffee" loading="lazy" />
+            <figcaption><span class="hand-script">Window Light · Afternoon</span></figcaption>
+          </figure>
+
+          <figure class="collage-card card-polaroid">
+            <div class="mini-polaroid-img">
+              <img src="assets/v2/sand_portra400.jpg" alt="Summer Beach Umbrella in Portra 400" loading="lazy" />
+            </div>
+            <figcaption class="hand-script">Summer Beach · Portra 400</figcaption>
+          </figure>
+
+          <div class="collage-sticker">
+            <strong>CCD Noise = Film Soul</strong>
+            <span>Never smeared into plastic</span>
+          </div>
+        </div>
+
+        <div class="pain-copy">
+          <p class="section-kicker">WHY CCD-FILM · THE REAL PROBLEM</p>
+          <h2 class="section-heading">Skip overpriced hype cameras.<br />Revive the old CCD in your drawer.</h2>
+
+          <p class="pain-lead">
+            Photographers love 2000s CCD digicams for their <strong>raw, untouched sensor grain</strong>. Yet old cameras lack built-in film simulations, and proprietary RAW formats (<code>.RW2 / .ARW / .CR2</code>) are painful to decode on mobile. CCD-Film unifies the entire workflow into one fast offline darkroom.
+          </p>
+
+          <div class="pain-cards">
+            <div class="pain-item">
+              <span class="pain-num">01</span>
+              <div>
+                <h4>Organic CCD Noise Makes Film Look Real</h4>
+                <p>Multi-scale CIELAB chroma denoising strips ugly purple/green blotches while preserving 98.2% of true luminance grain.</p>
+              </div>
+            </div>
+            <div class="pain-item">
+              <span class="pain-num">02</span>
+              <div>
+                <h4>One-Stop Mobile &amp; Desktop Darkroom</h4>
+                <p>Direct card-reader RAW decoding, 1–4 star triage, film &amp; print paper curves, natural portrait retouching, and Polaroid borders — no jumping between 4 apps.</p>
+              </div>
+            </div>
+            <div class="pain-item">
+              <span class="pain-num">03</span>
+              <div>
+                <h4>Works With Any Camera · 100% Offline</h4>
+                <p>Whether shooting a 2008 CCD, modern mirrorless RAW, or phone JPEGs, everything runs strictly offline with read-only SD card protection.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================
+         3. Burgundy Linen Scrapbook Gallery + 35mm Scroll Filmstrip
+         =================================================================== -->
+    <section class="section-burgundy" id="gallery">
+      <div class="wrap">
+        <div class="burgundy-head">
+          <div>
+            <p class="section-kicker light">ANALOG SCRAPBOOK · REAL ENGINE GALLERY</p>
+            <h2 class="section-heading light">Everyday moments,<br />framed like physical prints</h2>
+          </div>
+          <p class="section-lead light">
+            All 12 travel photographs below are rendered directly by the local CCD-Film C++17 engine. Click any Polaroid to inspect grain and tonal roll-off full size.
+          </p>
+        </div>
+
+        <div class="scrapbook-wall" id="scrapbookWall">
+          <figure class="scrap-item rot-n3" data-lightbox="assets/v2/umbrella_portra400.jpg" data-caption="Orange Umbrella & Dog · Kodak Portra 400">
+            <span class="washi-tape tape-cream" aria-hidden="true"></span>
+            <div class="scrap-photo"><img src="assets/v2/umbrella_portra400.jpg" alt="Orange Umbrella and Dog" loading="lazy" /></div>
+            <figcaption>
+              <span class="hand-script">Orange Umbrella &amp; Dog</span>
+              <span class="scrap-stock">Portra 400</span>
+            </figcaption>
+          </figure>
+
+          <figure class="scrap-item rot-p2" data-lightbox="assets/v2/coffee_gold200.jpg" data-caption="Warm Coffee by Window · Kodak Gold 200">
+            <span class="washi-tape tape-stripe" aria-hidden="true"></span>
+            <div class="scrap-photo"><img src="assets/v2/coffee_gold200.jpg" alt="Warm Coffee by Window" loading="lazy" /></div>
+            <figcaption>
+              <span class="hand-script">Warm Coffee by Window</span>
+              <span class="scrap-stock">Gold 200</span>
+            </figcaption>
+          </figure>
+
+          <figure class="scrap-item rot-n2" data-lightbox="assets/v2/ocean_duo_portra400.jpg" data-caption="Dusk by the Sea · Kodak Portra 400">
+            <span class="washi-tape tape-cream" aria-hidden="true"></span>
+            <div class="scrap-photo"><img src="assets/v2/ocean_duo_portra400.jpg" alt="Dusk by the Sea" loading="lazy" /></div>
+            <figcaption>
+              <span class="hand-script">Dusk by the Sea</span>
+              <span class="scrap-stock">Portra 400</span>
+            </figcaption>
+          </figure>
+
+          <figure class="scrap-item rot-p3" data-lightbox="assets/v2/overpass_gold200.jpg" data-caption="Sunset Underpass Walk · Kodak Gold 200">
+            <span class="washi-tape tape-kraft" aria-hidden="true"></span>
+            <div class="scrap-photo"><img src="assets/v2/overpass_gold200.jpg" alt="Sunset Underpass Walk" loading="lazy" /></div>
+            <figcaption>
+              <span class="hand-script">Sunset Underpass Walk</span>
+              <span class="scrap-stock">Gold 200</span>
+            </figcaption>
+          </figure>
+
+          <figure class="scrap-item rot-n1" data-lightbox="assets/v2/village_pro400h.jpg" data-caption="Coastal Stone Village · Fujifilm Pro 400H">
+            <span class="washi-tape tape-stripe" aria-hidden="true"></span>
+            <div class="scrap-photo"><img src="assets/v2/village_pro400h.jpg" alt="Coastal Stone Village" loading="lazy" /></div>
+            <figcaption>
+              <span class="hand-script">Coastal Stone Village</span>
+              <span class="scrap-stock">Pro 400H</span>
+            </figcaption>
+          </figure>
+
+          <figure class="scrap-item rot-p2" data-lightbox="assets/v2/sand_portra400.jpg" data-caption="Striped Beach Umbrella · Kodak Portra 400">
+            <span class="washi-tape tape-kraft" aria-hidden="true"></span>
+            <div class="scrap-photo"><img src="assets/v2/sand_portra400.jpg" alt="Striped Beach Umbrella" loading="lazy" /></div>
+            <figcaption>
+              <span class="hand-script">Striped Beach Umbrella</span>
+              <span class="scrap-stock">Portra 400</span>
+            </figcaption>
+          </figure>
+        </div>
+      </div>
+
+      <div class="filmstrip-viewport" id="reelSection">
+        <div class="filmstrip-hint wrap">
+          <span class="mono-meta light">SCROLL TO ADVANCE 35MM FILM STRIP →</span>
+          <span class="hand-script light">Scroll to glide across the 35mm contact sheet</span>
+        </div>
+
+        <div class="filmstrip-rail" id="reelTrack">
+          <div class="strip-frame" data-lightbox="assets/v2/tokyo_gold200.jpg" data-caption="Tokyo Sunlight · Kodak Gold 200">
+            <div class="strip-code"><span>KODAK GOLD 200</span><span>01A</span></div>
+            <img src="assets/v2/tokyo_gold200.jpg" alt="Tokyo Sunlight" loading="lazy" />
+            <div class="strip-code bottom"><span>TOKYO SUNLIGHT</span><span>▶ 01</span></div>
+          </div>
+          <div class="strip-frame" data-lightbox="assets/v2/kyoto_pro400h.jpg" data-caption="Kyoto Pagoda · Fujifilm Pro 400H">
+            <div class="strip-code"><span>FUJI PRO 400H</span><span>02A</span></div>
+            <img src="assets/v2/kyoto_pro400h.jpg" alt="Kyoto Pagoda" loading="lazy" />
+            <div class="strip-code bottom"><span>KYOTO PAGODA</span><span>▶ 02</span></div>
+          </div>
+          <div class="strip-frame" data-lightbox="assets/v2/bridge_portra400.jpg" data-caption="Friends on Bridge · Kodak Portra 400">
+            <div class="strip-code"><span>KODAK PORTRA 400</span><span>03A</span></div>
+            <img src="assets/v2/bridge_portra400.jpg" alt="Friends on Bridge" loading="lazy" />
+            <div class="strip-code bottom"><span>FRIENDS ON BRIDGE</span><span>▶ 03</span></div>
+          </div>
+          <div class="strip-frame" data-lightbox="assets/v2/coast_portra400.jpg" data-caption="Coastal Breeze · Kodak Portra 400">
+            <div class="strip-code"><span>KODAK PORTRA 400</span><span>04A</span></div>
+            <img src="assets/v2/coast_portra400.jpg" alt="Coastal Breeze" loading="lazy" />
+            <div class="strip-code bottom"><span>COASTAL BREEZE</span><span>▶ 04</span></div>
+          </div>
+          <div class="strip-frame" data-lightbox="assets/v2/canyon_velvia100.jpg" data-caption="Red Rock Highway · Fujifilm Velvia 100">
+            <div class="strip-code"><span>FUJI VELVIA 100</span><span>05A</span></div>
+            <img src="assets/v2/canyon_velvia100.jpg" alt="Red Rock Highway" loading="lazy" />
+            <div class="strip-code bottom"><span>RED ROCK HIGHWAY</span><span>▶ 05</span></div>
+          </div>
+          <div class="strip-frame" data-lightbox="assets/v2/fjord_velvia100.jpg" data-caption="Misty Fjord · Fujifilm Velvia 100">
+            <div class="strip-code"><span>FUJI VELVIA 100</span><span>06A</span></div>
+            <img src="assets/v2/fjord_velvia100.jpg" alt="Misty Fjord" loading="lazy" />
+            <div class="strip-code bottom"><span>MISTY FJORD</span><span>▶ 06</span></div>
+          </div>
+          <div class="strip-frame" data-lightbox="assets/v2/umbrella_portra400.jpg" data-caption="Orange Umbrella · Kodak Portra 400">
+            <div class="strip-code"><span>KODAK PORTRA 400</span><span>07A</span></div>
+            <img src="assets/v2/umbrella_portra400.jpg" alt="Orange Umbrella" loading="lazy" />
+            <div class="strip-code bottom"><span>ORANGE UMBRELLA</span><span>▶ 07</span></div>
+          </div>
+          <div class="strip-frame" data-lightbox="assets/v2/overpass_gold200.jpg" data-caption="Golden Underpass · Kodak Gold 200">
+            <div class="strip-code"><span>KODAK GOLD 200</span><span>08A</span></div>
+            <img src="assets/v2/overpass_gold200.jpg" alt="Golden Underpass" loading="lazy" />
+            <div class="strip-code bottom"><span>GOLDEN UNDERPASS</span><span>▶ 08</span></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================
+         4. Interactive Online Darkroom Playground (In-Frame Pan & Zoom!)
+         =================================================================== -->
+    <section class="section-paper" id="studio">
+      <div class="wrap">
+        <p class="section-kicker">INTERACTIVE DARKROOM · TRY A ROLL LIVE</p>
+        <h2 class="section-heading">Pick a shot, swap film stocks, mount real borders — drag inside the frame</h2>
+        <p class="section-lead">
+          Experience the exact workflow right in your browser: choose from 8 travel scenes (or load your own local photo), switch film stocks or classic CCDs, mount real Polaroid 600 or 35mm sprocket frames, and <strong>drag &amp; zoom directly inside the window</strong> so subjects are never awkwardly cropped.
+        </p>
+
+        <div class="studio-desk">
+          <div class="studio-stage">
+            <div class="stage-canvas-box">
+              <div class="stage-drag-pill" id="stageDragHint">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="5 9 2 12 5 15"/><polyline points="9 5 12 2 15 5"/><polyline points="15 19 12 22 9 19"/><polyline points="19 9 22 12 19 15"/><line x1="2" y1="12" x2="22" y2="12"/><line x1="12" y1="2" x2="12" y2="22"/></svg>
+                <span>Drag photo inside frame to pan · Scroll to zoom</span>
+              </div>
+
+              <div class="stage-frame-wrap has-frame" id="stageFrameWrap">
+                <div class="stage-photo-window" id="stagePhotoWindow" style="left:6.48%;top:5.21%;width:87.04%;height:69.27%;">
+                  <img id="stagePhotoImg" src="assets/v2/umbrella_portra400.jpg" alt="Live darkroom preview" draggable="false" />
+                  <div class="stage-grain-overlay" id="stageGrainOverlay" aria-hidden="true"></div>
+                </div>
+                <img class="stage-frame-png" id="stageFramePng" src="assets/v2/frames/polaroid_600.png" alt="" draggable="false" />
+              </div>
+              <div class="stage-shutter" id="stageShutter" aria-hidden="true"></div>
+            </div>
+
+            <div class="stage-toolbar">
+              <div class="stage-recipe-readout" id="stageRecipeReadout">
+                <strong>Kodak Portra 400</strong> · Polaroid 600 · Orange Umbrella
+              </div>
+              <div class="stage-actions">
+                <button type="button" class="btn-hardware" id="resetPanBtn">Reset Crop</button>
+                <button type="button" class="btn-hardware" id="holdCompareBtn">Hold Original</button>
+                <button type="button" class="btn-hardware primary" id="savePrintBtn">Save Print</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="studio-controls">
+            <div class="ctrl-group">
+              <div class="ctrl-head">
+                <h3 class="ctrl-title">1. Choose a Travel Photo (8 Real Shots)</h3>
+                <span class="ctrl-hint">Engine-rendered</span>
+              </div>
+              <div class="photo-picker">
+                <button type="button" class="photo-pick-btn active" data-scene="umbrella" title="Orange Umbrella"><img src="assets/v2/umbrella_orig.jpg" alt="Orange Umbrella" /></button>
+                <button type="button" class="photo-pick-btn" data-scene="coffee" title="Window Coffee"><img src="assets/v2/coffee_orig.jpg" alt="Window Coffee" /></button>
+                <button type="button" class="photo-pick-btn" data-scene="ocean_duo" title="Dusk Friends"><img src="assets/v2/ocean_duo_orig.jpg" alt="Dusk Friends" /></button>
+                <button type="button" class="photo-pick-btn" data-scene="kyoto" title="Kyoto Pagoda"><img src="assets/v2/kyoto_orig.jpg" alt="Kyoto Pagoda" /></button>
+                <button type="button" class="photo-pick-btn" data-scene="tokyo" title="Tokyo Sunlight"><img src="assets/v2/tokyo_orig.jpg" alt="Tokyo Sunlight" /></button>
+                <button type="button" class="photo-pick-btn" data-scene="bridge" title="Bridge Group"><img src="assets/v2/bridge_orig.jpg" alt="Bridge Group" /></button>
+                <button type="button" class="photo-pick-btn" data-scene="coast" title="Coastal Portrait"><img src="assets/v2/coast_orig.jpg" alt="Coastal Portrait" /></button>
+                <button type="button" class="photo-pick-btn" data-scene="canyon" title="Red Rock Road"><img src="assets/v2/canyon_orig.jpg" alt="Red Rock Road" /></button>
+              </div>
+              <label class="upload-own-label">
+                <input type="file" id="ownPhotoInput" accept="image/*" hidden />
+                <span>+ Load your own local photo (stays 100% inside your browser)</span>
+              </label>
+            </div>
+
+            <div class="ctrl-group">
+              <div class="ctrl-head">
+                <h3 class="ctrl-title">2. Swap Film Stock or Classic CCD</h3>
+                <div class="mini-tabs" role="tablist">
+                  <button type="button" class="mini-tab active" data-stock-group="FILM">32 Films</button>
+                  <button type="button" class="mini-tab" data-stock-group="CCD">Classic CCDs</button>
+                </div>
+              </div>
+              <div class="stock-grid" id="stockGrid"></div>
+            </div>
+
+            <div class="ctrl-group">
+              <div class="ctrl-head">
+                <h3 class="ctrl-title">3. Mount Real Polaroid &amp; Film Borders</h3>
+                <span class="ctrl-hint">Authentic App PNGs</span>
+              </div>
+              <div class="frame-grid">
+                <button type="button" class="frame-btn active" data-frame-pick="polaroid_600">Polaroid 600</button>
+                <button type="button" class="frame-btn" data-frame-pick="instax_mini">Instax Mini</button>
+                <button type="button" class="frame-btn" data-frame-pick="film_35mm">35mm Sprocket</button>
+                <button type="button" class="frame-btn" data-frame-pick="slide_mount">E-6 Slide</button>
+                <button type="button" class="frame-btn" data-frame-pick="albumen_card">Albumen Card</button>
+                <button type="button" class="frame-btn" data-frame-pick="none">Borderless</button>
+              </div>
+            </div>
+
+            <div class="ctrl-group">
+              <div class="ctrl-head">
+                <h3 class="ctrl-title">4. In-Frame Zoom, Exposure &amp; Grain</h3>
+                <span class="ctrl-hint">Real-time</span>
+              </div>
+              <div class="slider-row">
+                <label for="zoomSlider">Zoom</label>
+                <input id="zoomSlider" type="range" min="100" max="220" value="100" />
+                <span class="slider-val" id="zoomVal">100%</span>
+              </div>
+              <div class="slider-row">
+                <label for="expSlider">Exposure</label>
+                <input id="expSlider" type="range" min="-30" max="30" value="0" />
+                <span class="slider-val" id="expVal">0.0 EV</span>
+              </div>
+              <div class="slider-row">
+                <label for="grainSlider">Grain</label>
+                <input id="grainSlider" type="range" min="0" max="100" value="30" />
+                <span class="slider-val" id="grainVal">30%</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================
+         5. 32 Film Canisters + 10 Print Papers + 11 Classic CCDs
+         =================================================================== -->
+    <section class="section-linen" id="canisters">
+      <div class="wrap">
+        <p class="section-kicker">FILM STOCKS &amp; PAPERS · EMULSION ARCHIVE</p>
+        <h2 class="section-heading">32 Physical Film Canisters, 10 Print Papers &amp; 11 Classic CCDs</h2>
+        <p class="section-lead">
+          Organized across Negative (17), Cinema (5), Slide (5), and B&amp;W (5) with scene filters, a side-by-side matrix, and custom <code>.cube</code> 3D LUT import (2–65 grid).
+        </p>
+
+        <div class="canister-shelf">
+          <div class="canister-card"><img src="assets/v2/canisters/sf_portra400.webp" alt="Kodak Portra 400" loading="lazy" /><strong>Portra 400</strong><span>Warm portrait negative</span></div>
+          <div class="canister-card"><img src="assets/v2/canisters/sf_gold200.webp" alt="Kodak Gold 200" loading="lazy" /><strong>Gold 200</strong><span>Golden everyday warmth</span></div>
+          <div class="canister-card"><img src="assets/v2/canisters/sf_pro400h.webp" alt="Fujifilm Pro 400H" loading="lazy" /><strong>Pro 400H</strong><span>Airy Japanese cyan</span></div>
+          <div class="canister-card"><img src="assets/v2/canisters/cinestill800t.webp" alt="CineStill 800T" loading="lazy" /><strong>CineStill 800T</strong><span>Tungsten night halation</span></div>
+          <div class="canister-card"><img src="assets/v2/canisters/vision3_500t.webp" alt="Kodak Vision3 500T" loading="lazy" /><strong>Vision3 500T</strong><span>Cinema motion negative</span></div>
+          <div class="canister-card"><img src="assets/v2/canisters/sf_velvia100.webp" alt="Fujifilm Velvia 100" loading="lazy" /><strong>Velvia 100</strong><span>Rich landscape slide</span></div>
+          <div class="canister-card"><img src="assets/v2/canisters/sf_ektar100.webp" alt="Kodak Ektar 100" loading="lazy" /><strong>Ektar 100</strong><span>Fine grain, punchy color</span></div>
+          <div class="canister-card"><img src="assets/v2/canisters/sf_kodachrome64.webp" alt="Kodachrome 64" loading="lazy" /><strong>Kodachrome 64</strong><span>Iconic editorial slide</span></div>
+          <div class="canister-card"><img src="assets/v2/canisters/classic_neg.webp" alt="Classic Neg" loading="lazy" /><strong>Classic Neg</strong><span>Nostalgic street contrast</span></div>
+          <div class="canister-card"><img src="assets/v2/canisters/trix400.webp" alt="Kodak Tri-X 400" loading="lazy" /><strong>Tri-X 400</strong><span>Classic documentary B&amp;W</span></div>
+          <div class="canister-card"><img src="assets/v2/canisters/hp5.webp" alt="Ilford HP5 Plus" loading="lazy" /><strong>HP5 Plus</strong><span>Wide-latitude monochrome</span></div>
+          <div class="canister-card"><img src="assets/v2/canisters/custom_cube.webp" alt="Custom .cube LUT" loading="lazy" /><strong>Custom .cube</strong><span>Import external 3D LUTs</span></div>
+        </div>
+
+        <div class="paper-lab">
+          <div class="paper-preview-mat">
+            <img id="paperPreviewImg" src="assets/v2/shore_paper_std.jpg" alt="Winter coastal negative across four darkroom print papers" loading="lazy" />
+          </div>
+          <div class="paper-controls">
+            <span class="hand-script accent">Darkroom Print Papers</span>
+            <h3>Same negative, different darkroom paper</h3>
+            <p>Switch between Standard Scan and 9 darkroom print papers on the exact same winter coastal Portra 400 negative to compare blacks, contrast, and warm baryta highlights.</p>
+            <div class="paper-list">
+              <button type="button" class="paper-btn active" data-paper-src="assets/v2/shore_paper_std.jpg">
+                <strong>Standard Scan</strong>
+                <span>Faithful negative scan preserving natural latitude</span>
+              </button>
+              <button type="button" class="paper-btn" data-paper-src="assets/v2/shore_paper_matte.jpg">
+                <strong>Fuji Deep Matte</strong>
+                <span>Velvet low-contrast matte look with gently lifted blacks</span>
+              </button>
+              <button type="button" class="paper-btn" data-paper-src="assets/v2/shore_paper_2393.jpg">
+                <strong>Kodak Vision 2393</strong>
+                <span>High-contrast theatrical print stock with deep blacks</span>
+              </button>
+              <button type="button" class="paper-btn" data-paper-src="assets/v2/shore_paper_warm.jpg">
+                <strong>Ilford Warmtone FB</strong>
+                <span>Warm fiber-base baryta highlights and rich darkroom shadows</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="ccd-strip">
+          <div>
+            <strong>Plus 11 Classic CCD Camera Color Profiles</strong>
+            <span>Switch to the CCD tab anytime to bring beloved 2000s compact digicam color science to any camera</span>
+          </div>
+          <div class="ccd-pills">
+            <span class="ccd-pill">Panasonic LX3</span>
+            <span class="ccd-pill">Canon IXUS 70</span>
+            <span class="ccd-pill">Canon G9</span>
+            <span class="ccd-pill">Sony T70</span>
+            <span class="ccd-pill">Fuji F30</span>
+            <span class="ccd-pill">Ricoh GRD</span>
+            <span class="ccd-pill">Kodak V570</span>
+            <span class="ccd-pill">Nikon S500</span>
+            <span class="ccd-pill">Olympus μ700</span>
+            <span class="ccd-pill">Casio Z750</span>
+            <span class="ccd-pill">Leica M9</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================
+         6. Interactive 5-Step Linear Darkroom Pipeline Workbench
+         =================================================================== -->
+    <section class="section-paper" id="pipeline">
+      <div class="wrap">
+        <p class="section-kicker">LINEAR DARKROOM · STEP BY STEP</p>
+        <h2 class="section-heading">Watch one ordinary RAW evolve into real film in 5 linear steps</h2>
+        <p class="section-lead">
+          Skip dry spec sheets. Click any step on the right (or press Auto-Play) to watch the exact same window-light coffee photo move cleanly from raw 16-bit decode to optical halation and silver grain, with 30-step Undo/Redo.
+        </p>
+
+        <div class="pipe-workbench" id="pipeWorkbench">
+          <div class="pipe-stage-card">
+            <div class="pipe-stage-top">
+              <span class="pipe-stage-badge" id="pipeStageBadge">STEP 04 / 05 · FILM &amp; PRINT PAPER</span>
+              <button type="button" class="btn-hardware" id="pipeAutoBtn">▶ Auto-Play 5 Steps</button>
+            </div>
+
+            <div class="pipe-photo-mat">
+              <img id="pipeStageImg" src="assets/v2/pipeline/step4_film.jpg" alt="5-step linear darkroom progression preview" loading="lazy" />
+            </div>
+
+            <div class="pipe-meters" id="pipeMeters"></div>
+          </div>
+
+          <div class="pipe-steps-list" id="pipeStepsList" role="tablist" aria-label="5-step darkroom pipeline">
+            <button type="button" class="pipe-step-row" data-pipe-step="0">
+              <span class="psr-num">01</span>
+              <div class="psr-body">
+                <strong>16-Bit Linear RAW Decode</strong>
+                <p>LibRaw 0.22.3 decodes proprietary RAW files without smartphone over-sharpening, preserving full highlight and shadow latitude.</p>
+                <div class="psr-chips"><span>.RW2 / .ARW / .CR2 / .NEF</span><span>Read-Only SD</span></div>
+              </div>
+            </button>
+
+            <button type="button" class="pipe-step-row" data-pipe-step="1">
+              <span class="psr-num">02</span>
+              <div class="psr-body">
+                <strong>Linear Tone &amp; White Balance Recovery</strong>
+                <p>Recover blown window highlights, lift shadows, and fix vintage CCD color casts in linear space before the film curve.</p>
+                <div class="psr-chips"><span>Exposure EV (-4..+4)</span><span>Highlights / Shadows</span><span>Temp / Tint</span><span>Vibrance</span></div>
+              </div>
+            </button>
+
+            <button type="button" class="pipe-step-row" data-pipe-step="2">
+              <span class="psr-num">03</span>
+              <div class="psr-body">
+                <strong>CIELAB Chroma Denoise &amp; Micro-Texture</strong>
+                <p>Strips purple/green chroma blotches in LAB a/b channels while retaining 98.2% natural luminance grain and crisp micro-contrast.</p>
+                <div class="psr-chips"><span>CIELAB Chroma NR</span><span>Clarity</span><span>Fade Lift</span><span>Natural Sharpen</span></div>
+              </div>
+            </button>
+
+            <button type="button" class="pipe-step-row active" data-pipe-step="3">
+              <span class="psr-num">04</span>
+              <div class="psr-body">
+                <strong>32 Film Stocks &amp; 10 Darkroom Print Papers</strong>
+                <p>Apply physical film density curves (Kodak Gold 200) paired with cinema or baryta print papers (Vision 2383 / Warmtone FB).</p>
+                <div class="psr-chips"><span>32 Film Stocks</span><span>10 Print Papers</span><span>11 Classic CCDs</span><span>.cube LUT</span></div>
+              </div>
+            </button>
+
+            <button type="button" class="pipe-step-row" data-pipe-step="4">
+              <span class="psr-num">05</span>
+              <div class="psr-body">
+                <strong>Optical Halation, Bloom &amp; Silver Grain</strong>
+                <p>Adds authentic film-base red halation and soft highlight bloom around bright edges, finished with tunable silver grain, vignette, and quartz date stamp.</p>
+                <div class="psr-chips"><span>Halation</span><span>Bloom</span><span>Push (-1..+3)</span><span>Silver Grain / Date</span></div>
+              </div>
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================
+         7. Multi-Face Selective Portrait & CIELAB Denoise
+         =================================================================== -->
+    <section class="section-linen" id="portrait">
+      <div class="wrap">
+        <p class="section-kicker">PORTRAIT &amp; DENOISE · NATURAL RETOUCHING</p>
+        <h2 class="section-heading">Selective group-photo face picker, soft liquify &amp; grain-safe denoise</h2>
+        <p class="section-lead">
+          Two-stage local YuNet + MediaPipe detection locks onto every traveler in group shots without distorting backgrounds. Click any face box below to toggle retouching per person.
+        </p>
+
+        <div class="portrait-layout">
+          <div class="face-stage">
+            <img src="assets/v2/bridge_portra400.jpg" alt="Group portrait on stone bridge with 4 detected faces" loading="lazy" />
+            <button type="button" class="face-pin" data-face-pin="0" style="left:35.9%;top:44.6%;" aria-label="Toggle Face 1"><span class="face-pin-badge">Face 1 · On</span></button>
+            <button type="button" class="face-pin skipped" data-face-pin="1" style="left:43.2%;top:42.0%;" aria-label="Toggle Face 2"><span class="face-pin-badge">Face 2 · Skip</span></button>
+            <button type="button" class="face-pin" data-face-pin="2" style="left:51.4%;top:46.1%;" aria-label="Toggle Face 3"><span class="face-pin-badge">Face 3 · On</span></button>
+            <button type="button" class="face-pin" data-face-pin="3" style="left:59.6%;top:44.6%;" aria-label="Toggle Face 4"><span class="face-pin-badge">Face 4 · On</span></button>
+          </div>
+
+          <div class="face-panel">
+            <p id="faceSummary" class="face-summary">4 real faces detected · 3 selected for natural refinement</p>
+            <p class="face-note">
+              Supports up to 16 faces simultaneously. Cheek &amp; jawline sculpting runs strictly along each face axis — zero crooked smiles, zero warped scenery behind subjects.
+            </p>
+            <div class="face-checklist">
+              <div class="face-row active" data-face-row="0" role="button" tabindex="0"><span>Person #1 (Far Left)</span><span class="face-status">Refining</span></div>
+              <div class="face-row skipped" data-face-row="1" role="button" tabindex="0"><span>Person #2 (Center Left)</span><span class="face-status">Original</span></div>
+              <div class="face-row active" data-face-row="2" role="button" tabindex="0"><span>Person #3 (Center Right)</span><span class="face-status">Refining</span></div>
+              <div class="face-row active" data-face-row="3" role="button" tabindex="0"><span>Person #4 (Far Right)</span><span class="face-status">Refining</span></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="portrait-sub-grid">
+          <div class="paper-card">
+            <h4>C² Soft Manual Liquify &amp; Waist Anchor</h4>
+            <p>Push arms, shoulders, or silhouettes directly by finger or mouse with a C² smooth falloff brush (up to 64 undoable strokes) plus a visual waist anchor.</p>
+          </div>
+          <div class="paper-card">
+            <h4>Eye-Safe OpenCV Bilateral Smoothing</h4>
+            <p>Gently evens skin blemishes while automatically masking out eyes, lashes, and hair strands so portraits stay organic and tactile.</p>
+          </div>
+          <div class="paper-card">
+            <h4>CIELAB Chroma NR (98.2% Grain Kept)</h4>
+            <p>Filters only color blotches in LAB a/b channels while leaving luminance untouched — turning messy high-ISO CCD noise into clean silver grain.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================
+         8. Dual-Platform Workflow + Video, Recipes, Lossless & AI MCP
+         =================================================================== -->
+    <section class="section-paper" id="dual">
+      <div class="wrap">
+        <p class="section-kicker">DUAL WORKFLOW · MOBILE TO DESKTOP</p>
+        <h2 class="section-heading">Triage on the train, batch-finish on desktop — video &amp; AI included</h2>
+        <p class="section-lead">Built specifically for each screen: one-handed card-reader speed on Android, and Lightroom-grade keyboard power on Windows.</p>
+
+        <div class="dual-grid">
+          <div class="platform-card">
+            <span class="platform-tag">ANDROID · POCKET DARKROOM</span>
+            <h3>Plug in a card reader, publish on the go</h3>
+            <ul class="feat-ul">
+              <li><strong>Instant RAW via LibRaw 0.22.3</strong>: Decodes <code>.RW2 / .ARW / .CR2 / .CR3 / .NEF / .RAF / .ORF / .DNG</code> with 64 KB fast header thumbnails.</li>
+              <li><strong>3-Stage Zero-Wait Open</strong>: Thumbnail → instant embedded HD preview (RW2 <code>0x002E</code>) → silent 16-bit full RAW upgrade.</li>
+              <li><strong>One-Handed Triage</strong>: 1–4 star ratings, Excluded filter, <strong>volume-key stepping</strong>, auto-advance, and per-photo persistent edits.</li>
+              <li><strong>Safe Batch Actions</strong>: Multi-select rating, recipe apply, batch export, and RAW+JPG confirmed cleanup.</li>
+            </ul>
+          </div>
+
+          <div class="platform-card">
+            <span class="platform-tag">WINDOWS · DESKTOP STUDIO</span>
+            <h3>Three-column darkroom with Lightroom shortcuts</h3>
+            <ul class="feat-ul">
+              <li><strong>Drag &amp; Drop Anything</strong>: Drop folders, SD card directories, classic CCD videos, or <code>.cube</code> LUTs straight into the window.</li>
+              <li><strong>Star-Sorted Batch Export</strong>: Export preserving each shot's individual recipe, or apply one unified look across hundreds of RAWs.</li>
+              <li><strong>Broad Format Support</strong>: Mainstream camera RAWs plus JPG, PNG, WebP, TIFF, BMP, HEIC, and AVIF.</li>
+            </ul>
+            <div class="kbd-strip" aria-label="Windows Desktop Shortcuts">
+              <span class="kbd-chip">Space Hold Compare</span>
+              <span class="kbd-chip">\ Toggle Compare</span>
+              <span class="kbd-chip">1–4 Star Rate</span>
+              <span class="kbd-chip">X Exclude</span>
+              <span class="kbd-chip">[ ] Step Film</span>
+              <span class="kbd-chip">Ctrl+C/V Recipe</span>
+              <span class="kbd-chip">Ctrl+E Batch Export</span>
+              <span class="kbd-chip">Tab Immersive</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="bento-grid">
+          <article class="paper-card bento-span-7">
+            <span class="mini-kicker">VIDEO DARKROOM</span>
+            <h3>Temporal Silver Grain Video Darkroom</h3>
+            <p>
+              Desktop pairs <strong>FFmpeg + streaming C++ developing</strong> for <code>.MOV / .AVI / .MTS / .MP4</code> clips with authentic <strong>per-frame moving silver grain</strong> (never static overlay dirt), trim controls, and 24fps cinema cadence; Android runs on the official <strong>Jetpack Media3 GPU pipeline</strong>.
+            </p>
+          </article>
+
+          <article class="paper-card bento-span-5">
+            <span class="mini-kicker">LOSSLESS &amp; EXIF</span>
+            <h3>Lossless 24-bit PNG &amp; Native EXIF JPEG</h3>
+            <p>
+              One-click format toggle on both platforms: archive pristine <strong>24-bit lossless PNGs</strong> or export high-quality JPEGs preserving original camera EXIF via Apache Commons Imaging (with optional GPS privacy stripping).
+            </p>
+          </article>
+
+          <article class="paper-card bento-span-6">
+            <span class="mini-kicker">CROSS-DEVICE RECIPE</span>
+            <h3>One-Line Recipe Codes Between Phone &amp; PC</h3>
+            <p>Dial in a look on your phone, generate a compact share token, and paste it on desktop to reproduce the exact same film recipe 100%.</p>
+            <div class="recipe-copy-bar">
+              <span>CCDFILM1:eJyrVkrLzMnJzEsx1lEqLkksKklVslIKSk3OL8hJVQIAf5kJAQ==</span>
+              <button type="button" class="btn-hardware" id="copyTokenBtn">Copy Code</button>
+            </div>
+          </article>
+
+          <article class="paper-card bento-span-6">
+            <span class="mini-kicker">AI MCP SERVER</span>
+            <h3>Built-in AI MCP Server for Automated Shoots</h3>
+            <p>
+              Windows bundles a standard stdio <strong>MCP Server</strong> (MCP Kotlin SDK 0.4.0 — 16 tools, 7 resources, 3 prompts) so AI assistants can inspect travel folders, suggest film recipes, and batch-export locally.
+            </p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================
+         9. Burgundy Download Band & FAQ
+         =================================================================== -->
+    <section class="section-burgundy download-band" id="download">
+      <div class="wrap">
+        <p class="section-kicker light">FREE &amp; OPEN SOURCE · DOWNLOAD</p>
+        <h2 class="section-heading light">Put the classic camera in your drawer back to work</h2>
+        <p class="section-lead light">Free, open-source, no accounts, no subscriptions, zero cloud uploads — synced across Android and Windows.</p>
+
+        <div class="dl-split">
+          <div class="dl-card">
+            <div>
+              <span class="dl-badge">ANDROID 8.0+</span>
+              <h3>Android Mobile App</h3>
+              <p>Pocket offline darkroom with LibRaw 0.22.3 card-reader RAW decoding, 32 film stocks, 10 print papers, 11 CCDs, real Polaroid/35mm borders, portrait tools, and Media3 video.</p>
+            </div>
+            <div>
+              <a id="cardAndroidDl" class="btn-shutter full" href="#" data-dl>
+                <span class="shutter-ring" aria-hidden="true"></span>
+                <span>Download CCD-Film-Android.apk (153 MB)</span>
+              </a>
+              <p class="dl-footnote">Universal arm64-v8a / armeabi-v7a / x86_64 APK</p>
+            </div>
+          </div>
+
+          <div class="dl-card">
+            <div>
+              <span class="dl-badge">WINDOWS 10 / 11 X64</span>
+              <h3>Windows Desktop Studio</h3>
+              <p>Three-column portable darkroom with drag-and-drop triage, Lightroom shortcuts, FFmpeg temporal-grain video, lossless PNG / EXIF export, and built-in AI MCP server.</p>
+            </div>
+            <div>
+              <a id="cardWindowsDl" class="btn-paper full" href="#" data-dl>
+                <span>Download CCD-Film-Windows-x64.zip</span>
+              </a>
+              <p class="dl-footnote">Portable x64 ZIP · Unzip and run</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="faq-wrap">
+          <div class="faq-item">
+            <button type="button" class="faq-btn" aria-expanded="false">
+              <span>How do I read RAW files from classic cameras (like Panasonic LX3) on Android?</span>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+            </button>
+            <div class="faq-body"><div class="faq-body-inner">
+              Some 2000s cameras hide RAW files in PTP mode by firmware design. Switch the camera's USB setting to Mass Storage / PC Mode, or pop the SD card into a standard USB-C card reader for instant read-only RAW access.
+            </div></div>
+          </div>
+
+          <div class="faq-item">
+            <button type="button" class="faq-btn" aria-expanded="false">
+              <span>Can I also use phone JPEGs with all film stocks and Polaroid borders?</span>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+            </button>
+            <div class="faq-body"><div class="faq-body-inner">
+              Yes! Whether you shoot classic CCD RAWs, modern mirrorless RAWs, or regular phone JPG / PNG / WebP / HEIC files, every film stock, print paper, and physical border works seamlessly.
+            </div></div>
+          </div>
+
+          <div class="faq-item">
+            <button type="button" class="faq-btn" aria-expanded="false">
+              <span>Will chroma denoising destroy my old CCD's organic film-like grain?</span>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+            </button>
+            <div class="faq-body"><div class="faq-body-inner">
+              Not at all. Multi-scale CIELAB denoising operates exclusively on color blotches (a/b channels) while leaving luminance untouched — retaining 98.2% of natural luminance texture and grain.
+            </div></div>
+          </div>
+
+          <div class="faq-item">
+            <button type="button" class="faq-btn" aria-expanded="false">
+              <span>Are my photos ever uploaded? What open-source libraries power CCD-Film?</span>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+            </button>
+            <div class="faq-body"><div class="faq-body-inner">
+              100% offline — works in airplane mode and never uploads a single pixel. Built with LibRaw 0.22.3, OpenCV, YuNet, MediaPipe, smol-cube, Jetpack Media3, Apache Commons Imaging, TwelveMonkeys, and MCP Kotlin SDK.
+            </div></div>
+          </div>
+        </div>
+      </div>
+
+      <footer class="wrap site-footer">
+        <span>CCD-Film · Open-Source Cross-Platform Offline Film Darkroom</span>
+        <span><a href="https://github.com/21Pdontno/CCD-Film" target="_blank" rel="noopener">GitHub Repo</a> · <a href="index.html">简体中文版</a> · All photos rendered locally by our C++17 engine</span>
+      </footer>
+    </section>
+  </main>
+
+  <div class="lightbox" id="lightbox" aria-hidden="true">
+    <button type="button" class="lightbox-close" id="lightboxClose" aria-label="Close lightbox">×</button>
+    <figure class="lightbox-figure">
+      <img id="lightboxImg" src="" alt="" />
+      <figcaption id="lightboxCaption"></figcaption>
+    </figure>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/gsap@3.12.7/dist/gsap.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/gsap@3.12.7/dist/ScrollTrigger.min.js" defer></script>
+  <script src="app.js" defer></script>
+</body>
+</html>

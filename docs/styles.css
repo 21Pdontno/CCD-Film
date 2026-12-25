@@ -152,6 +152,35 @@ code {
 }
 .nav-menu a:hover { color: var(--accent); }
 
+.nav-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.nav-lang {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 34px;
+  padding: 0 11px;
+  border-radius: 999px;
+  text-decoration: none;
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--ink-secondary);
+  background: rgba(30, 25, 22, 0.06);
+  border: 1px solid rgba(30, 25, 22, 0.14);
+  transition: all 0.18s ease;
+}
+.nav-lang:hover {
+  color: var(--accent);
+  border-color: rgba(182, 58, 50, 0.45);
+  background: #fffdf8;
+}
+
 .nav-dl {
   display: inline-flex;
   align-items: center;
@@ -2159,6 +2188,8 @@ code {
   .nav-brand { font-size: 0.98rem; gap: 8px; }
   .brand-lens { width: 19px; height: 19px; }
   .nav-menu { display: none; }
+  .nav-right { gap: 6px; }
+  .nav-lang { height: 32px; padding: 0 9px; font-size: 0.7rem; }
   .nav-dl { height: 34px; padding: 0 13px; font-size: 0.78rem; }
 
   /* Snappy 3-Act Mobile Cinema */
