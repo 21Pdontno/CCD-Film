@@ -30,7 +30,9 @@ data class PhotoMetrics(
     val underexposedRatio: Double,
     val avgLuma: Double,
     val colorCastWarm: Double,
-    val aHash: Long = 0L
+    val aHash: Long = 0L,
+    val metricsValid: Boolean = true,
+    val faceCount: Int = 0
 ) {
     val isOverexposed: Boolean get() = overexposedRatio >= 0.08 || avgLuma >= 0.78
     val isUnderexposed: Boolean get() = underexposedRatio >= 0.25 || avgLuma <= 0.20
@@ -70,10 +72,11 @@ object PhotoAnalyzer {
         captureMs: Long,
         bmp: Bitmap,
         face: FaceRegion? = null,
-        blurThreshold: Double = DEFAULT_BLUR_THRESHOLD
+        blurThreshold: Double = DEFAULT_BLUR_THRESHOLD,
+        detectedFaceCount: Int = face?.allFaces()?.size ?: 0
     ): PhotoMetrics {
         if (!ensureCv()) {
-            return PhotoMetrics(key, baseName, captureMs, 100.0, false, 0.0, 0.0, 0.5, 0.0, 0L)
+            return PhotoMetrics(key, baseName, captureMs, 0.0, false, 0.0, 0.0, 0.5, 0.0, 0L, metricsValid = false, faceCount = detectedFaceCount)
         }
         val w = bmp.width
         val h = bmp.height
@@ -142,14 +145,18 @@ object PhotoAnalyzer {
             val bgrMean = Core.mean(bgr).`val`
             val warmCast = ((bgrMean[2] - bgrMean[0]) / 255.0).coerceIn(-1.0, 1.0)
 
-            // 8x8 perceptual average hash for future burst dedupe
+            // 8x8 perceptual average hash for future burst dedupe (guard flat black/white frames)
             Imgproc.resize(gray, small, Size(8.0, 8.0))
             val buf = ByteArray(64)
             small.get(0, 0, buf)
-            val avg = buf.sumOf { (it.toInt() and 0xFF) } / 64.0
+            val vals = buf.map { it.toInt() and 0xFF }
+            val spread = (vals.maxOrNull() ?: 0) - (vals.minOrNull() ?: 0)
+            val avg = vals.sum() / 64.0
             var hash = 0L
-            for (i in 0 until 64) {
-                if ((buf[i].toInt() and 0xFF) >= avg) hash = hash or (1L shl i)
+            if (spread >= 4) {
+                for (i in 0 until 64) {
+                    if (vals[i] >= avg) hash = hash or (1L shl i)
+                }
             }
 
             return PhotoMetrics(
@@ -162,7 +169,9 @@ object PhotoAnalyzer {
                 underexposedRatio = loRatio,
                 avgLuma = avgLuma,
                 colorCastWarm = warmCast,
-                aHash = hash
+                aHash = hash,
+                metricsValid = true,
+                faceCount = detectedFaceCount
             )
         } finally {
             rgba.release(); bgr.release(); gray.release(); lap.release()
@@ -221,7 +230,7 @@ object PhotoAnalyzer {
             val key = photoCatalogKey(item)
             val prev = existingEntries[key] ?: PhotoCatalogEntry()
             val m = metricsByKey[key]
-            val isBlur = m != null && m.sharpness < thresh
+            val isBlur = m != null && m.metricsValid && m.sharpness < thresh
             if (plan.markBlurryExcluded && isBlur) {
                 blurryKeys += key
                 updates[key] = prev.copy(excluded = true)
@@ -282,5 +291,101 @@ object PhotoAnalyzer {
             resolvedFilmName = resolvedFilm?.displayName ?: recipe?.filmName,
             updatedEntries = updates
         )
+    }
+
+    data class LocalFilmRecommendation(
+        val stock: FilmStock,
+        val reason: String,
+        val suggestedEv: Float,
+        val suggestedWarmth: Float
+    )
+
+    /**
+     * Zero-API-key offline scene & histogram film recommender.
+     * Analyzes brightness, color cast, highlight/shadow headroom and portrait presence to suggest Top 3 rolls.
+     */
+    fun recommendFilmsLocal(
+        metrics: PhotoMetrics,
+        hasFace: Boolean,
+        filmStocks: List<FilmStock> = BuiltinFilmStocks
+    ): List<LocalFilmRecommendation> {
+        fun byKey(key: String) = filmStocks.firstOrNull { it.key == key }
+        val evFix = when {
+            metrics.avgLuma < 0.28 -> ((0.36 - metrics.avgLuma) * 2.2).toFloat().coerceIn(0f, 0.75f)
+            metrics.avgLuma > 0.72 -> ((0.64 - metrics.avgLuma) * 2.0).toFloat().coerceIn(-0.75f, 0f)
+            else -> 0f
+        }
+        val wbFix = (-metrics.colorCastWarm * 0.45).toFloat().coerceIn(-0.22f, 0.22f)
+
+        val picks: List<Pair<String, String>> = when {
+            metrics.avgLuma < 0.30 -> listOf(
+                "cinestill800t" to "暗光夜色首选 · 霓虹青蓝与招牌红晕",
+                "vision3_500t" to "电影 500T 灯光卷 · 暗部深邃不发脏",
+                "natura1600" to "微光高感日系柔肤 · 保留自然颗粒"
+            )
+            hasFace && metrics.colorCastWarm >= 0.04 -> listOf(
+                "sf_pro400h" to "日系清透薄荷青 · 中和老 CCD 肤色偏黄",
+                "sf_portra400" to "经典人像负片 · 宽容高光与自然肤色",
+                "ccd_canon_ixus" to "千禧冷白皮 CCD · 轻暖清透人像质感"
+            )
+            hasFace -> listOf(
+                "sf_portra400" to "温润人像标杆 · 肤色细腻宽容度高",
+                "sf_gold200" to "阳光复古暖金 · 日常旅拍氛围感",
+                "sf_portra160" to "柔润细腻微粒 · 自然光人像耐看"
+            )
+            metrics.avgLuma > 0.58 || metrics.overexposedRatio > 0.05 -> listOf(
+                "sf_gold200" to "晴日暖金日常 · 高光柔和过渡不刺眼",
+                "sf_ektar100" to "晴天浓郁风光 · 极细颗粒色彩明快",
+                "ccd_panasonic_lx3" to "松下 LX3 徕卡微反差 · 晴日街拍通透"
+            )
+            metrics.colorCastWarm < -0.04 -> listOf(
+                "classic_neg" to "硬朗街头青绿暗部 · 阴天氛围拉满",
+                "classic_chrome" to "低饱和纪实电影感 · 深青天空高级耐看",
+                "trix400" to "硬朗银盐黑白 · 阴天影调反差极佳"
+            )
+            else -> listOf(
+                "sf_gold200" to "万能旅拍暖金卷 · 日常随手拍都出彩",
+                "classic_neg" to "胶片街头高质感 · 色彩克制有故事感",
+                "sf_pro400h" to "通透空气感负片 · 清爽不闷不偏红"
+            )
+        }
+        return picks.mapNotNull { (k, reason) ->
+            byKey(k)?.let { LocalFilmRecommendation(it, reason, evFix, wbFix) }
+        }
+    }
+
+    /**
+     * Zero-API-key offline group exposure & white-balance equalizer.
+     * Aligns inconsistent shots in a travel roll toward the group's median luma & warm cast gently.
+     */
+    fun balanceGroupExposureAndWb(
+        items: List<CameraPhotoItem>,
+        metricsByKey: Map<String, PhotoMetrics>,
+        existingEntries: Map<String, PhotoCatalogEntry>,
+        fallbackSettings: DevelopSettings
+    ): Map<String, PhotoCatalogEntry> {
+        val valid = items.mapNotNull { item ->
+            val key = photoCatalogKey(item)
+            metricsByKey[key]?.let { key to it }
+        }
+        if (valid.size < 2) return emptyMap()
+        val lumas = valid.map { it.second.avgLuma }.sorted()
+        val warms = valid.map { it.second.colorCastWarm }.sorted()
+        val targetLuma = lumas[lumas.size / 2].coerceIn(0.38, 0.56)
+        val targetWarm = warms[warms.size / 2].coerceIn(-0.08, 0.08)
+
+        val updates = LinkedHashMap<String, PhotoCatalogEntry>(valid.size)
+        for ((key, m) in valid) {
+            val prev = existingEntries[key] ?: PhotoCatalogEntry()
+            val cur = prev.settings ?: fallbackSettings
+            val deltaEv = ((targetLuma - m.avgLuma) * 2.6).toFloat().coerceIn(-0.85f, 0.85f)
+            val deltaWarm = ((targetWarm - m.colorCastWarm) * 0.75).toFloat().coerceIn(-0.28f, 0.28f)
+            val nextS = cur.copy(
+                exposureEv = (cur.exposureEv + deltaEv).coerceIn(-4f, 4f),
+                warmth = (cur.warmth + deltaWarm).coerceIn(-1f, 1f)
+            )
+            updates[key] = prev.copy(settings = nextS)
+        }
+        return updates
     }
 }

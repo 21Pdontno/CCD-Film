@@ -136,7 +136,8 @@ object DarkroomPrintLab {
         dst: File
     ): File {
         require(strips.isNotEmpty()) { "试纸条至少需要 1 个样段" }
-        val count = strips.size
+        val capped = strips.take(12)
+        val count = capped.size
         val tileW = 340
         val tileH = 440
         val pad = 40
@@ -164,7 +165,7 @@ object DarkroomPrintLab {
             g.drawString(subtitle, pad, 94)
 
             val amber = Color(230, 173, 74)
-            for ((idx, pair) in strips.withIndex()) {
+            for ((idx, pair) in capped.withIndex()) {
                 val (label, bmp) = pair
                 val x = pad + idx * (tileW + gap)
                 val y = headerH
@@ -340,5 +341,97 @@ object DarkroomPrintLab {
         val safe = recipe.name.replace(Regex("[^A-Za-z0-9_\\-]"), "_").take(24).ifBlank { "recipe" }
         val dst = File(com.lx3.mfilm.platform.outputRoot, "CCD_Recipe_${safe}.png")
         com.lx3.mfilm.platform.Uri(renderRecipeCard(recipe, shareCode, beforeBmp, afterBmp, filmStocks, dst).absolutePath)
+    }
+
+    fun renderPolaroidCollage(
+        items: List<ContactSheetItem>,
+        title: String,
+        burgundyBackdrop: Boolean,
+        dst: File
+    ): File {
+        require(items.isNotEmpty()) { "拍立得拼图至少需要 1 张照片" }
+        val capped = items.take(9)
+        val cols = if (capped.size <= 4) 2 else 3
+        val rows = ceil(capped.size / cols.toDouble()).toInt()
+        val cardW = 420
+        val cardH = 510
+        val imgPad = 24
+        val imgW = cardW - imgPad * 2
+        val imgH = 380
+        val outerPad = 64
+        val gap = 34
+        val headerH = 128
+        val footerH = 74
+        val outW = outerPad * 2 + cols * cardW + (cols - 1) * gap
+        val outH = headerH + rows * cardH + (rows - 1) * gap + footerH
+
+        val canvas = BufferedImage(outW, outH, BufferedImage.TYPE_INT_RGB)
+        val g = canvas.createGraphics()
+        try {
+            g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
+            g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON)
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+
+            g.color = if (burgundyBackdrop) Color(66, 20, 24) else Color(245, 239, 228)
+            g.fillRect(0, 0, outW, outH)
+
+            val inkMain = if (burgundyBackdrop) Color(247, 241, 229) else Color(30, 25, 22)
+            val inkSub = if (burgundyBackdrop) Color(233, 185, 123) else Color(182, 58, 50)
+            g.color = inkMain
+            g.font = Font(Font.SERIF, Font.BOLD, 38)
+            g.drawString(title, outerPad, 74)
+            val stamp = SimpleDateFormat("yyyy.MM.dd", Locale.US).format(Date())
+            g.color = inkSub
+            g.font = Font(Font.MONOSPACED, Font.BOLD, 15)
+            g.drawString("CCD-FILM POLAROID COLLAGE · ${capped.size} PRINTS · $stamp", outerPad, 104)
+
+            val tilts = doubleArrayOf(-1.6, 1.4, -1.1, 1.5, -0.8, 1.3, -1.4, 0.9, -1.2)
+            for ((idx, item) in capped.withIndex()) {
+                val col = idx % cols
+                val row = idx / cols
+                val x = outerPad + col * (cardW + gap)
+                val y = headerH + row * (cardH + gap)
+                val savedTx = g.transform
+                g.rotate(Math.toRadians(tilts[idx % tilts.size]), x + cardW / 2.0, y + cardH / 2.0)
+
+                g.color = Color(18, 12, 8, if (burgundyBackdrop) 110 else 36)
+                g.fillRoundRect(x + 8, y + 12, cardW, cardH, 8, 8)
+                g.color = Color(252, 250, 244)
+                g.fillRoundRect(x, y, cardW, cardH, 6, 6)
+                drawCoverCrop(g, item.bitmap.toAwt(), x + imgPad, y + imgPad, imgW, imgH)
+                // Washi tape
+                g.color = Color(235, 221, 191, 215)
+                g.fillRect(x + cardW / 2 - 42, y - 10, 84, 24)
+                // Caption
+                g.color = Color(42, 36, 32)
+                g.font = Font(Font.SERIF, Font.PLAIN, 20)
+                g.drawString(item.label.take(16), x + imgPad, y + imgPad + imgH + 46)
+                val starStr = if (item.rating > 0) "★".repeat(item.rating) else String.format(Locale.US, "%02dA", idx + 1)
+                g.color = Color(182, 58, 50)
+                g.font = Font(Font.MONOSPACED, Font.BOLD, 13)
+                g.drawString(starStr, x + cardW - imgPad - g.fontMetrics.stringWidth(starStr), y + imgPad + imgH + 46)
+                g.transform = savedTx
+            }
+
+            val foot = "CCD-FILM · OFFLINE ANALOG DARKROOM"
+            g.color = inkSub
+            g.font = Font(Font.MONOSPACED, Font.PLAIN, 14)
+            g.drawString(foot, (outW - g.fontMetrics.stringWidth(foot)) / 2, outH - 26)
+        } finally {
+            g.dispose()
+        }
+        ExifExporter.writePng(Bitmap.from(canvas), dst)
+        return dst
+    }
+
+    fun exportPolaroidCollage(
+        context: com.lx3.mfilm.platform.Context,
+        items: List<ContactSheetItem>,
+        title: String,
+        burgundyBackdrop: Boolean = false
+    ): Result<com.lx3.mfilm.platform.Uri> = runCatching {
+        val stamp = SimpleDateFormat("MMdd_HHmmss", Locale.US).format(Date())
+        val dst = File(com.lx3.mfilm.platform.outputRoot, "CCD_PolaroidCollage_$stamp.png")
+        com.lx3.mfilm.platform.Uri(renderPolaroidCollage(items, title, burgundyBackdrop, dst).absolutePath)
     }
 }

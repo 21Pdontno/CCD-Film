@@ -109,7 +109,7 @@ class MainActivity : ComponentActivity() {
                     pickDiyFramePngLauncher.launch(arrayOf("image/png", "image/*"))
                 },
                 onPickVideo = {
-                    pickVideoLauncher.launch(arrayOf("video/*"))
+                    pickVideoLauncher.launch(arrayOf("video/*", "image/jpeg", "image/*"))
                 },
                 onPickCameraFolder = {
                     // Start on the removable volume when Android has already mounted the camera.

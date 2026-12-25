@@ -64,7 +64,7 @@ object CameraRescueProfiles {
         ),
         CameraRescueProfile(
             id = "canon_g",
-            matchTokens = listOf("POWERSHOT G", "IXUS", "SD1"),
+            matchTokens = listOf("POWERSHOT G", "IXUS", "POWERSHOT SD"),
             displayName = "佳能老 G / IXUS 档案",
             summary = "压住佳能老 CCD 易炸的高光白边，柔和过渡并补空气感",
             highlightTrim = -0.36f,

@@ -1,10 +1,24 @@
 package com.lx3.mfilm.settings
 
 import com.google.gson.GsonBuilder
+import com.lx3.mfilm.model.BuiltinFilmStocks
+import com.lx3.mfilm.model.BwColorFilter
 import com.lx3.mfilm.model.DevelopSettings
+import com.lx3.mfilm.model.DiyFrameAspect
+import com.lx3.mfilm.model.DiyFrameBackdrop
+import com.lx3.mfilm.model.DiyFrameConfig
+import com.lx3.mfilm.model.FilmFrameStyle
+import com.lx3.mfilm.model.HslAdjustments
+import com.lx3.mfilm.model.HslChannel
+import com.lx3.mfilm.model.LightLeakStyle
+import com.lx3.mfilm.model.LiquifyStroke
+import com.lx3.mfilm.model.PhotoAdjustments
+import com.lx3.mfilm.model.PrintPaperProfile
 import com.lx3.mfilm.platform.*
+import java.io.ByteArrayOutputStream
 import java.util.Base64
 import java.util.UUID
+import java.util.zip.InflaterInputStream
 
 data class FilmRecipe(
     val id: String,
@@ -88,18 +102,24 @@ class RecipeStore(context: Context) {
         val jsonText = when {
             trimmed.startsWith(SHARE_CODE_ZLIB_PREFIX, ignoreCase = true) -> {
                 val b64 = trimmed.substring(SHARE_CODE_ZLIB_PREFIX.length).replace("\\s+".toRegex(), "")
+                require(b64.length <= MAX_SHARE_B64_LEN) { "配方口令过长，已拒绝解析" }
                 val compressed = Base64.getUrlDecoder().decode(b64)
-                java.util.zip.InflaterInputStream(compressed.inputStream()).bufferedReader(Charsets.UTF_8).use { it.readText() }
+                inflateBoundedUtf8(compressed, MAX_DECOMPRESSED_BYTES)
             }
             trimmed.startsWith(SHARE_CODE_PREFIX, ignoreCase = true) -> {
                 val b64 = trimmed.substring(SHARE_CODE_PREFIX.length).replace("\\s+".toRegex(), "")
+                require(b64.length <= MAX_SHARE_B64_LEN) { "配方口令过长，已拒绝解析" }
                 String(Base64.getDecoder().decode(b64), Charsets.UTF_8)
             }
-            else -> trimmed
+            else -> {
+                require(trimmed.length <= MAX_DECOMPRESSED_BYTES) { "配方 JSON 过长，已拒绝解析" }
+                trimmed
+            }
         }
         val payload = compactGson.fromJson(jsonText, RecipeSharePayload::class.java)
             ?: throw IllegalArgumentException("无法解析配方格式")
-        val baseName = payload.name.trim().ifBlank { "导入配方" }.take(34)
+        val rawName = @Suppress("USELESS_ELVIS") (payload.name ?: "")
+        val baseName = rawName.trim().ifBlank { "导入配方" }.take(34)
         var uniqueName = baseName
         val existing = list().map { it.name.lowercase() }.toSet()
         var seq = 2
@@ -107,11 +127,12 @@ class RecipeStore(context: Context) {
             uniqueName = "${baseName.take(35)}_$seq"
             seq++
         }
-        val missingLut = payload.requiresCustomLut || payload.settings.filmIndex == -1
-        val savedSettings = if (payload.settings.filmIndex == -1) {
-            payload.settings.copy(filmIndex = 0)
+        val safeSettings = sanitizeImportedSettings(payload.settings)
+        val missingLut = payload.requiresCustomLut || safeSettings.filmIndex == -1
+        val savedSettings = if (safeSettings.filmIndex == -1) {
+            safeSettings.copy(filmIndex = 0)
         } else {
-            payload.settings
+            safeSettings
         }
         val saved = save(uniqueName, savedSettings, cube = null, filmName = payload.filmName)
         saved to missingLut
@@ -120,5 +141,130 @@ class RecipeStore(context: Context) {
     companion object {
         const val SHARE_CODE_PREFIX = "CCDFILM1:"
         const val SHARE_CODE_ZLIB_PREFIX = "CCDFILM2:"
+        const val MAX_SHARE_B64_LEN = 65_536
+        const val MAX_DECOMPRESSED_BYTES = 65_536
+
+        private fun finite(v: Float, lo: Float, hi: Float, fallback: Float = 0f): Float =
+            (if (v.isFinite()) v else fallback).coerceIn(lo, hi)
+
+        private fun safeCh(ch: HslChannel?): HslChannel = if (ch == null) HslChannel() else HslChannel(
+            hue = finite(ch.hue, -1f, 1f),
+            sat = finite(ch.sat, -1f, 1f),
+            lum = finite(ch.lum, -1f, 1f)
+        )
+
+        private fun inflateBoundedUtf8(compressed: ByteArray, maxBytes: Int): String {
+            InflaterInputStream(compressed.inputStream()).use { inf ->
+                val out = ByteArrayOutputStream()
+                val buf = ByteArray(4096)
+                var total = 0
+                while (true) {
+                    val n = inf.read(buf)
+                    if (n < 0) break
+                    total += n
+                    require(total <= maxBytes) { "配方解压体积超过安全上限（${maxBytes / 1024} KB）" }
+                    out.write(buf, 0, n)
+                }
+                return out.toString(Charsets.UTF_8.name())
+            }
+        }
+
+        /** Sanitizes untrusted deserialized [DevelopSettings] from recipes, QR codes, or LAN headers. */
+        @Suppress("USELESS_ELVIS")
+        fun sanitizeImportedSettings(raw: DevelopSettings?): DevelopSettings {
+            val s = raw ?: return DevelopSettings()
+            val ra = s.adjustments ?: PhotoAdjustments()
+            val rh = ra.hsl ?: HslAdjustments()
+            val rd = s.diyFrame ?: DiyFrameConfig()
+            val safeStrokes = (ra.liquifyStrokes ?: emptyList())
+                .filter { it.startX.isFinite() && it.startY.isFinite() && it.endX.isFinite() && it.endY.isFinite() }
+                .take(64)
+                .map {
+                    LiquifyStroke(
+                        startX = it.startX.coerceIn(0f, 1f),
+                        startY = it.startY.coerceIn(0f, 1f),
+                        endX = it.endX.coerceIn(0f, 1f),
+                        endY = it.endY.coerceIn(0f, 1f),
+                        radius = finite(it.radius, 0.02f, 0.30f, 0.12f),
+                        strength = finite(it.strength, 0.05f, 1.0f, 0.60f)
+                    )
+                }
+            val safeSkipped = (ra.skippedFaceIndices ?: emptySet()).filter { it in 0..15 }.toSet()
+            val safeAdj = PhotoAdjustments(
+                brightness = finite(ra.brightness, -1f, 1f),
+                brilliance = finite(ra.brilliance, -1f, 1f),
+                contrast = finite(ra.contrast, -1f, 1f),
+                saturation = finite(ra.saturation, -1f, 1f),
+                vibrance = finite(ra.vibrance, -1f, 1f),
+                highlights = finite(ra.highlights, -1f, 1f),
+                shadows = finite(ra.shadows, -1f, 1f),
+                whites = finite(ra.whites, -1f, 1f),
+                blacks = finite(ra.blacks, -1f, 1f),
+                clarity = finite(ra.clarity, -1f, 1f),
+                fade = finite(ra.fade, 0f, 1f),
+                sharpness = finite(ra.sharpness, 0f, 1f),
+                smooth = finite(ra.smooth, 0f, 1f),
+                slim = finite(ra.slim, 0f, 1f),
+                waist = finite(ra.waist, 0f, 1f),
+                waistX = finite(ra.waistX, 0f, 1f, 0.5f),
+                waistY = finite(ra.waistY, 0f, 1f, 0.6f),
+                chromaNoise = finite(ra.chromaNoise, 0f, 1f),
+                jawTrim = finite(ra.jawTrim, 0f, 1f),
+                ratio = finite(ra.ratio, 0f, 3f),
+                zoom = finite(ra.zoom, 1f, 10f, 1f),
+                x = finite(ra.x, -1f, 1f),
+                y = finite(ra.y, -1f, 1f),
+                frameX = finite(ra.frameX, -1f, 1f),
+                frameY = finite(ra.frameY, -1f, 1f),
+                frameZoom = finite(ra.frameZoom, 1f, 2.5f, 1f),
+                liquifyStrokes = safeStrokes,
+                skippedFaceIndices = safeSkipped,
+                hsl = HslAdjustments(
+                    red = safeCh(rh.red),
+                    orange = safeCh(rh.orange),
+                    yellow = safeCh(rh.yellow),
+                    green = safeCh(rh.green),
+                    blue = safeCh(rh.blue),
+                    purple = safeCh(rh.purple)
+                )
+            )
+            // Never accept untrusted local/UNC customPngPath from imported recipes or LAN requests.
+            val safeDiy = DiyFrameConfig(
+                backdrop = rd.backdrop ?: DiyFrameBackdrop.WARM_PAPER,
+                aspect = rd.aspect ?: DiyFrameAspect.ORIGINAL,
+                paddingFraction = finite(rd.paddingFraction, 0.02f, 0.18f, 0.06f),
+                bottomBoost = finite(rd.bottomBoost, 0f, 0.22f, 0.09f),
+                cornerRadiusFraction = finite(rd.cornerRadiusFraction, 0f, 0.08f, 0f),
+                showShadow = rd.showShadow,
+                showCamera = rd.showCamera,
+                showExif = rd.showExif,
+                showFilm = rd.showFilm,
+                showDate = rd.showDate,
+                customPngPath = null
+            )
+            val safeFilmIdx = if (s.filmIndex == -1 || s.filmIndex in BuiltinFilmStocks.indices) s.filmIndex else 0
+            return DevelopSettings(
+                adjustments = safeAdj,
+                filmIndex = safeFilmIdx,
+                intensity = finite(s.intensity, 0f, 1f, 1f),
+                exposureEv = finite(s.exposureEv, -4f, 4f),
+                warmth = finite(s.warmth, -1f, 1f),
+                tint = finite(s.tint, -1f, 1f),
+                pushStops = finite(s.pushStops, -1f, 3f),
+                bwFilter = s.bwFilter ?: BwColorFilter.NONE,
+                halationScale = finite(s.halationScale, 0f, 2.5f, 1f),
+                halationThreshold = finite(s.halationThreshold, -0.35f, 0.35f),
+                bloomScale = finite(s.bloomScale, 0f, 1.5f),
+                grainScale = finite(s.grainScale, 0f, 2.2f, 1f),
+                grainSize = finite(s.grainSize, 0.5f, 2.0f, 1f),
+                vignetteScale = finite(s.vignetteScale, 0f, 2.0f, 1f),
+                printPaper = s.printPaper ?: PrintPaperProfile.STANDARD,
+                frameStyle = s.frameStyle ?: FilmFrameStyle.NONE,
+                diyFrame = safeDiy,
+                dateStampEnabled = s.dateStampEnabled,
+                lightLeakStyle = s.lightLeakStyle ?: LightLeakStyle.NONE,
+                lightLeakStrength = finite(s.lightLeakStrength, 0f, 1f)
+            )
+        }
     }
 }

@@ -34,11 +34,18 @@ object OpenCvOps {
         }
     }
 
+    private fun finiteClamp(v: Float, lo: Float, hi: Float): Float =
+        (if (v.isFinite()) v else 0f).coerceIn(lo, hi)
+
     fun applySpatialAdjustments(bmp: Bitmap, a: PhotoAdjustments, face: FaceRegion?) {
-        val needChroma = a.chromaNoise > 0.005f
-        val needSmooth = a.smooth > 0.005f && face != null
-        val needClarity = abs(a.clarity) > 0.005f
-        val needSharp = a.sharpness > 0.005f
+        val chromaAmt = finiteClamp(a.chromaNoise, 0f, 1f)
+        val smoothAmt = finiteClamp(a.smooth, 0f, 1f)
+        val clarityAmt = finiteClamp(a.clarity, -1f, 1f)
+        val sharpAmt = finiteClamp(a.sharpness, 0f, 1f)
+        val needChroma = chromaAmt > 0.005f
+        val needSmooth = smoothAmt > 0.005f && face != null
+        val needClarity = abs(clarityAmt) > 0.005f
+        val needSharp = sharpAmt > 0.005f
         if (!needChroma && !needSmooth && !needClarity && !needSharp) return
         if (!ensureLoaded()) return
 
@@ -55,7 +62,7 @@ object OpenCvOps {
             //    Leaves L (luminance/detail) 100% untouched while removing both impulse chroma spikes
             //    and large low-frequency purple/green CCD blotches without edge color bleeding.
             if (needChroma) {
-                applyLabLumaGuidedChromaDenoise(bgr, a.chromaNoise.coerceIn(0f, 1f))
+                applyLabLumaGuidedChromaDenoise(bgr, chromaAmt)
             }
 
             // 2. Portrait skin smoothing via OpenCV bilateralFilter + feathered face mask protecting eyes.
@@ -71,9 +78,9 @@ object OpenCvOps {
                 val p1 = Mat()
                 val p2 = Mat()
                 try {
-                    val sigma = 14.0 + a.smooth * 46.0
+                    val sigma = 14.0 + smoothAmt * 46.0
                     Imgproc.bilateralFilter(bgr, smoothMat, 7, sigma, sigma * 0.55)
-                    for (f in (listOf(face!!) + face.additionalFaces).take(16)) {
+                    for (f in face!!.activeFaces(a.safeSkippedFaceIndices)) {
                         val cx = f.x * w
                         val cy = f.y * h
                         val span = (f.eyeSpan * w).coerceAtLeast(8f)
@@ -88,7 +95,7 @@ object OpenCvOps {
                     }
                     val blurK = ((minOf(w, h) / 40).coerceIn(5, 31) or 1).toDouble()
                     Imgproc.GaussianBlur(mask, mask, Size(blurK, blurK), 0.0)
-                    mask.convertTo(maskF, CvType.CV_32FC1, a.smooth / 255.0)
+                    mask.convertTo(maskF, CvType.CV_32FC1, smoothAmt / 255.0)
                     Imgproc.cvtColor(maskF, mask3, Imgproc.COLOR_GRAY2BGR)
                     bgr.convertTo(bgrF, CvType.CV_32FC3)
                     smoothMat.convertTo(smoothF, CvType.CV_32FC3)
@@ -109,7 +116,7 @@ object OpenCvOps {
                 try {
                     val sigma = (maxOf(w, h) / 140.0).coerceIn(2.0, 12.0)
                     Imgproc.GaussianBlur(bgr, blurred, Size(0.0, 0.0), sigma)
-                    val amt = a.clarity * 0.65
+                    val amt = clarityAmt * 0.65
                     Core.addWeighted(bgr, 1.0 + amt, blurred, -amt, 0.0, bgr)
                 } finally { blurred.release() }
             }
@@ -119,7 +126,7 @@ object OpenCvOps {
                 val blurred = Mat()
                 try {
                     Imgproc.GaussianBlur(bgr, blurred, Size(0.0, 0.0), 1.0)
-                    val amt = a.sharpness * 0.95
+                    val amt = sharpAmt * 0.95
                     Core.addWeighted(bgr, 1.0 + amt, blurred, -amt, 0.0, bgr)
                 } finally { blurred.release() }
             }

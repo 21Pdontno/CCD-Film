@@ -49,7 +49,7 @@ CCD-Film Desktop MCP Server — 离线胶片显影与批量暗房操控引擎。
 核心渲染管线（严格顺序）：
 1. 解码：RAW（LibRaw 0.22.3，16-bit 线性空间，支持 ARW/CR2/CR3/NEF/RW2/DNG/RAF/ORF/PEF 等）或位图（JPG/PNG/HEIC/AVIF/WebP/TIFF/BMP）。同名同目录 RAW+JPG 自动配对，首选解码失败自动回退另一份。
 2. 线性源图准备（PhotoEditor.nativePrepare）：裁切构图（ratio/zoom/x/y）→ 人像微调（smooth/slim/jawTrim/waist）→ 彩色降噪（chromaNoise）→ 基础影调（brightness/brilliance/contrast/highlights/shadows/whites/blacks/clarity/fade/saturation/vibrance）→ 锐化（sharpness）。
-3. 胶片/CCD 显影（NativeFilmEngine.render）：32 款内置胶片（index 0..31）、10 款物理 CCD 机型模拟（index 32..41）或自定义 .cube 3D-LUT（index -1 + cubeHash）→ exposureEv(-4..4)、warmth(-1..1)、tint(-1..1)、pushStops(-1..3)、bwFilter、halation、bloom、grain、vignette、printPaper。
+3. 胶片/CCD 显影（NativeFilmEngine.render）：32 款内置胶片（index 0..31）、11 款物理 CCD 机型模拟（index 32..42，含徕卡 M9）或自定义 .cube 3D-LUT（index -1 + cubeHash）→ exposureEv(-4..4)、warmth(-1..1)、tint(-1..1)、pushStops(-1..3)、bwFilter、halation、bloom、grain、vignette、printPaper。
 4. 后期封装：日期印（dateStampEnabled）→ 边框渲染（13 种预设或 DIY/PNG 镂空边框）→ 导出 JPEG（保留 EXIF/胶片标记）或无损 PNG（`format: "png"`）。
 
 安全准则：
@@ -95,6 +95,16 @@ private data class BatchJob(
     @Volatile var error: String? = null,
     val results: MutableList<JsonObject> = java.util.Collections.synchronizedList(mutableListOf())
 )
+
+private fun isCameraProtectedPath(dir: File): Boolean {
+    var p: File? = dir.canonicalFile
+    while (p != null) {
+        val n = p.name
+        if (n.equals("DCIM", true) || n.equals("AVCHD", true) || n.equals("PRIVATE", true)) return true
+        p = p.parentFile
+    }
+    return false
+}
 
 private val batchExecutor = Executors.newSingleThreadExecutor { r ->
     Thread(r, "ccd-mcp-batch").apply { isDaemon = true }
@@ -1054,7 +1064,9 @@ private fun toolRenderPreview(args: JsonObject): JsonObject {
         } else outBmp
 
         val outFile = if (!savePath.isNullOrBlank()) {
-            File(savePath).also { it.parentFile?.mkdirs() }
+            val target = File(savePath).canonicalFile
+            require(!isCameraProtectedPath(target)) { "安全限制：禁止将预览文件写入相机 DCIM/AVCHD/PRIVATE 目录" }
+            target.also { it.parentFile?.mkdirs() }
         } else {
             val dir = File(desktopContext.cacheDir, "mcp_previews").apply { mkdirs() }
             File(dir, "${file.nameWithoutExtension}_${System.currentTimeMillis()}.jpg")
@@ -1122,7 +1134,8 @@ private fun toolBatchImportCopy(args: JsonObject): JsonObject {
         listOfNotNull(g.rawPath, g.jpgPath).forEach { p ->
             val src = File(p)
             val rel = runCatching { srcDir.toPath().relativize(src.toPath()) }.getOrNull() ?: Paths.get(src.name)
-            val dst = dstDir.toPath().resolve(rel).toFile()
+            val dst = dstDir.toPath().resolve(rel).toFile().canonicalFile
+            require(dst.toPath().startsWith(dstDir.toPath())) { "安全限制：目标文件路径越界" }
             try {
                 dst.parentFile?.mkdirs()
                 if (skipExisting && dst.isFile && dst.length() == src.length()) {
@@ -1222,9 +1235,8 @@ private fun buildExportPlan(args: JsonObject): ExportPlan {
     } else {
         File(outputRoot, subFolder).canonicalFile
     }
-    // Safety: refuse to write directly onto a mounted DCIM folder.
-    val looksLikeCameraDcim = outDir.name.equals("DCIM", true) || outDir.parentFile?.name.equals("DCIM", true)
-    require(!looksLikeCameraDcim) { "安全限制：禁止直接向相机 DCIM 目录写入导出文件" }
+    // Safety: refuse to write directly onto any mounted camera DCIM/AVCHD/PRIVATE tree.
+    require(!isCameraProtectedPath(outDir)) { "安全限制：禁止直接向相机 DCIM/AVCHD/PRIVATE 目录写入导出文件" }
     outDir.mkdirs()
 
     return ExportPlan(
@@ -1414,6 +1426,13 @@ private fun toolBatchJobStart(args: JsonObject): JsonObject {
     val plan = buildExportPlan(args)
     val id = UUID.randomUUID().toString().take(8)
     val job = BatchJob(id = id, total = plan.groups.size, status = "running", outputDir = plan.outDir.absolutePath)
+    if (batchJobs.size > 50) {
+        batchJobs.entries
+            .filter { it.value.status != "running" }
+            .sortedBy { it.value.finishedAtMs }
+            .take(batchJobs.size - 50)
+            .forEach { batchJobs.remove(it.key) }
+    }
     batchJobs[id] = job
     batchExecutor.submit {
         try {
@@ -1474,8 +1493,9 @@ private fun toolExportVideo(args: JsonObject): JsonObject = runBlocking {
     val stockName = if (settings.filmIndex == -1) (recipe?.filmName ?: "Custom_LUT") else {
         BuiltinFilmStocks.firstOrNull { it.index == settings.filmIndex }?.shortName ?: "Film"
     }
-    val trimStart = (args.getLongOrNull("trimStartMs") ?: 0L).coerceAtLeast(0L)
-    val trimEnd = (args.getLongOrNull("trimEndMs") ?: info.durationMs).coerceIn(trimStart + 100L, info.durationMs)
+    val trimStart = (args.getLongOrNull("trimStartMs") ?: 0L).coerceIn(0L, (info.durationMs - 100L).coerceAtLeast(0L))
+    val rawEnd = args.getLongOrNull("trimEndMs")
+    val trimEnd = if (rawEnd == null || rawEnd <= 0L) info.durationMs else rawEnd.coerceIn(trimStart + 100L, info.durationMs)
     val mute = args.getBoolOrNull("muteAudio") ?: false
     val c24 = args.getBoolOrNull("cinema24fps") ?: false
     val outUri = VideoProcessor.exportFilmedVideo(desktopContext, info, settings, stockName, trimStart, trimEnd, mute, c24) { _, _ -> }
@@ -1550,7 +1570,16 @@ private fun applySettingsOverrides(base: DevelopSettings, obj: JsonObject?): Dev
         d.getBoolOrNull("showExif")?.let { cfg = cfg.copy(showExif = it) }
         d.getBoolOrNull("showFilm")?.let { cfg = cfg.copy(showFilm = it) }
         d.getBoolOrNull("showDate")?.let { cfg = cfg.copy(showDate = it) }
-        if (d.has("customPngPath")) cfg = cfg.copy(customPngPath = d.getStringOrNull("customPngPath"))
+        if (d.has("customPngPath")) {
+            val rawPng = d.getStringOrNull("customPngPath")
+            if (rawPng.isNullOrBlank()) {
+                cfg = cfg.copy(customPngPath = null)
+            } else {
+                val safe = FrameRenderer.safeCustomPngFile(desktopContext, rawPng)
+                    ?: throw IllegalArgumentException("安全限制：customPngPath 必须位于应用 diy_frames 目录且为有效 PNG")
+                cfg = cfg.copy(customPngPath = safe.absolutePath)
+            }
+        }
         s = s.copy(diyFrame = cfg)
     }
     obj.getAsJsonObject("adjustments")?.let { ao ->

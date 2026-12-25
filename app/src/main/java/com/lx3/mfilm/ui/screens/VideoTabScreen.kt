@@ -53,7 +53,9 @@ import androidx.compose.ui.unit.sp
 import com.lx3.mfilm.model.AppPreferences
 import com.lx3.mfilm.model.DevelopSettings
 import com.lx3.mfilm.model.FilmCategory
+import com.lx3.mfilm.model.FilmFrameStyle
 import com.lx3.mfilm.model.FilmStock
+import com.lx3.mfilm.model.LightLeakStyle
 import com.lx3.mfilm.model.PrintPaperProfile
 import com.lx3.mfilm.ui.VideoStudioState
 import com.lx3.mfilm.ui.components.SkeuomorphicFilmWheel
@@ -84,6 +86,8 @@ fun VideoTabScreen(
     onToggle24fps: () -> Unit,
     onSetTrimStart: (Long) -> Unit,
     onSetTrimEnd: (Long) -> Unit,
+    onSetCoverMs: (Long) -> Unit = {},
+    onExportLivePhoto: () -> Unit = {},
     onExportVideo: () -> Unit,
     onCancelExport: () -> Unit
 ) {
@@ -103,13 +107,30 @@ fun VideoTabScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "视频暗房",
-                    color = DarkroomColors.TextPrimary,
-                    fontSize = 21.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    fontFamily = FontFamily.Serif
-                )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "视频 · 实况",
+                        color = DarkroomColors.TextPrimary,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFamily = FontFamily.Serif
+                    )
+                    if (state.isFromLivePhoto) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = DarkroomColors.AmberDim,
+                            border = BorderStroke(0.8.dp, DarkroomColors.AmberAccent)
+                        ) {
+                            Text(
+                                "LIVE 实况",
+                                color = DarkroomColors.AmberAccent,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
                 if (state.sourceName.isNotBlank()) {
                     Text(
                         text = "${state.sourceName} · ${state.width}×${state.height} · ${String.format("%.0f", state.fps)}fps",
@@ -122,36 +143,55 @@ fun VideoTabScreen(
             }
 
             Surface(
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(16.dp),
                 color = DarkroomColors.BgRaised,
                 border = BorderStroke(1.dp, DarkroomColors.BorderHairline),
                 modifier = Modifier.springBounceClick(onClick = onPickVideo)
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Icon(Icons.Outlined.VideoLibrary, contentDescription = "选视频", tint = DarkroomColors.AmberAccent, modifier = Modifier.size(15.dp))
-                    Text("选视频", color = DarkroomColors.TextPrimary, fontSize = 12.sp)
+                    Icon(Icons.Outlined.VideoLibrary, contentDescription = "选视频或实况", tint = DarkroomColors.AmberAccent, modifier = Modifier.size(14.dp))
+                    Text("选视频/实况", color = DarkroomColors.TextPrimary, fontSize = 11.sp)
                 }
             }
 
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(6.dp))
 
             Button(
-                onClick = onExportVideo,
+                onClick = onExportLivePhoto,
                 enabled = state.sourcePath != null && state.exportProgress == null && !state.isLoading,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = DarkroomColors.AmberAccent,
                     contentColor = Color(0xFF14120F),
                     disabledContainerColor = DarkroomColors.BgRaised
                 ),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
-                shape = RoundedCornerShape(18.dp),
-                modifier = Modifier.height(34.dp)
+                contentPadding = PaddingValues(horizontal = 11.dp, vertical = 0.dp),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.height(32.dp)
             ) {
-                Text("导出", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text("导出实况", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+            }
+
+            Spacer(Modifier.width(5.dp))
+
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = DarkroomColors.BgRaised,
+                border = BorderStroke(0.9.dp, if (state.sourcePath != null && state.exportProgress == null) DarkroomColors.AmberAccent.copy(alpha = 0.55f) else DarkroomColors.BorderHairline),
+                modifier = Modifier.springBounceClick {
+                    if (state.sourcePath != null && state.exportProgress == null && !state.isLoading) onExportVideo()
+                }
+            ) {
+                Text(
+                    "MP4",
+                    color = if (state.sourcePath != null) DarkroomColors.TextPrimary else DarkroomColors.TextMuted,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                )
             }
         }
 
@@ -260,9 +300,9 @@ fun VideoTabScreen(
                     ) {
                         Icon(Icons.Outlined.Movie, contentDescription = null, tint = DarkroomColors.TextMuted, modifier = Modifier.size(44.dp))
                         Spacer(Modifier.height(12.dp))
-                        Text("选择一段视频进入胶片暗房", color = DarkroomColors.TextSecondary, fontSize = 14.sp)
+                        Text("导入手机实况照片或任意视频", color = DarkroomColors.TextSecondary, fontSize = 14.sp)
                         Spacer(Modifier.height(6.dp))
-                        Text("支持 MP4 / MOV / 老 CCD 相机视频 · 动态银盐颗粒 · 原音保留", color = DarkroomColors.TextMuted, fontSize = 11.sp)
+                        Text("支持手机实况 JPG 直接二次调色加边框 · 视频裁剪转 Live 实况图", color = DarkroomColors.TextMuted, fontSize = 11.sp)
                     }
                 }
             }
@@ -300,8 +340,30 @@ fun VideoTabScreen(
                     )
                 }
 
-                // Quick Cinema Options: Mute, 24fps, Trim Start/End, Print Paper
+                // Quick Cinema & Live Photo Options: Cover Frame, Trim Start/End, Mute, 24fps, Print Paper
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    item {
+                        VideoChip(
+                            label = "设为实况封面 (${formatVideoTime(state.coverMs)})",
+                            active = kotlin.math.abs(state.positionMs - state.coverMs) < 150L,
+                            onClick = { onSetCoverMs(state.positionMs) }
+                        )
+                    }
+                    item {
+                        VideoChip(
+                            label = "起点 ${formatVideoTime(state.trimStartMs)}",
+                            active = state.trimStartMs > 0L,
+                            onClick = { onSetTrimStart(state.positionMs) }
+                        )
+                    }
+                    item {
+                        val endVal = if (state.trimEndMs > 0L) state.trimEndMs else state.durationMs
+                        VideoChip(
+                            label = "终点 ${formatVideoTime(endVal)}",
+                            active = state.trimEndMs in 1L until state.durationMs,
+                            onClick = { onSetTrimEnd(state.positionMs) }
+                        )
+                    }
                     item {
                         VideoChip(
                             label = if (state.muteAudio) "已静音" else "保留原声",
@@ -311,31 +373,42 @@ fun VideoTabScreen(
                     }
                     item {
                         VideoChip(
-                            label = "24fps 电影感",
+                            label = "24fps 电影",
                             active = state.cinema24fps,
                             onClick = onToggle24fps
                         )
                     }
-                    item {
+                    items(LightLeakStyle.entries.filter { it != LightLeakStyle.NONE }) { leak ->
+                        val act = state.settings.safeLightLeakStyle == leak
                         VideoChip(
-                            label = "设为起点 (${formatVideoTime(state.trimStartMs)})",
-                            active = state.trimStartMs > 0L,
-                            onClick = { onSetTrimStart(state.positionMs) }
+                            label = leak.label,
+                            active = act,
+                            onClick = {
+                                onUpdateSettings {
+                                    if (act) it.copy(lightLeakStyle = LightLeakStyle.NONE, lightLeakStrength = 0f)
+                                    else it.copy(lightLeakStyle = leak, lightLeakStrength = 0.55f)
+                                }
+                            }
                         )
                     }
-                    item {
-                        val endVal = if (state.trimEndMs > 0L) state.trimEndMs else state.durationMs
-                        VideoChip(
-                            label = "设为终点 (${formatVideoTime(endVal)})",
-                            active = state.trimEndMs in 1L until state.durationMs,
-                            onClick = { onSetTrimEnd(state.positionMs) }
-                        )
-                    }
-                    items(PrintPaperProfile.entries.take(7)) { paper ->
+                    items(PrintPaperProfile.entries.take(5)) { paper ->
                         VideoChip(
                             label = paper.shortLabel,
                             active = state.settings.printPaper == paper,
                             onClick = { onUpdateSettings { it.copy(printPaper = paper) } }
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(5.dp))
+
+                // Live Photo & Video Frame Border Picker (ALL 13 authentic frames supported!)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(FilmFrameStyle.entries) { st ->
+                        VideoChip(
+                            label = if (st == FilmFrameStyle.NONE) "边框:无" else st.shortLabel,
+                            active = state.settings.frameStyle == st,
+                            onClick = { onUpdateSettings { it.copy(frameStyle = st) } }
                         )
                     }
                 }

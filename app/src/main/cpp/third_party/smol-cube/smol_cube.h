@@ -57,6 +57,9 @@ smcube_luts* smcube_load_from_file_smcube(const char* path);
 // Load LUT(s) from Resolve/Adobe LUT file at path.
 smcube_luts* smcube_load_from_file_resolve_cube(const char* path);
 
+// Load LUT(s) from Resolve/Adobe LUT text buffer in memory (zero temp file I/O).
+smcube_luts* smcube_load_from_memory_resolve_cube(const char* data, size_t size);
+
 // Delete the LUT(s).
 void smcube_free(smcube_luts* handle);
 

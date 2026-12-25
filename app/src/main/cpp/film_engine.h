@@ -46,9 +46,9 @@ struct LinearImage {
 };
 
 struct DevelopParams {
-    int filmIndex = 0;             // 0..25 builtin, -1 custom .cube
+    int filmIndex = 0;             // 0..42 builtin (32 film + 11 CCD), -1 custom .cube
     float intensity = 1.0f;        // 0.0 .. 1.0 blend with original
-    float exposureEv = 0.0f;       // -2.0 .. +2.0
+    float exposureEv = 0.0f;       // -4.0 .. +4.0
     float warmth = 0.0f;           // -1.0 (cool) .. +1.0 (warm)
     float tint = 0.0f;             // -1.0 (green) .. +1.0 (magenta) enlarger CMY control
     float pushStops = 0.0f;        // -1.0 .. +3.0 chemical push/pull (links EV + contrast + grain)
@@ -62,13 +62,16 @@ struct DevelopParams {
     int printPaper = 0;            // 0..9 darkroom papers & cinema print stocks
     bool bypassOriginal = false;
     uint32_t frameSeed = 0u;       // 0 = static img.seed (photo); non-zero = per-frame temporal grain (video)
+    float hsl[18]{};               // 6 bands (R,O,Y,G,B,P) x (hue, sat, lum) each in -1..+1
+    int lightLeakStyle = 0;        // 0=None, 1=WarmEdge, 2=AmberBottom, 3=SunsetFlare, 4=MagentaBurn, 5=SoftHaze
+    float lightLeakStrength = 0.f; // 0.0 .. 1.0
 };
 
 class FilmEngine {
 public:
     FilmEngine();
 
-    // Load 33^3 Cineon LUT into slot 0..16 (accepts both 107,819B FOL1 and 107,811B raw SpektraFilm .tab)
+    // Load 33^3 Cineon LUT into slot 0..42 (accepts both 107,819B FOL1 and 107,811B raw SpektraFilm .tab)
     bool loadBuiltinLut(int index, const uint8_t* bytes, size_t len);
 
     bool loadCustomCube(const char* text, size_t len, std::string& outTitle, std::string& outError);
@@ -77,12 +80,14 @@ public:
     static bool decodeRaw(const std::string& path, int maxDim, bool halfSize,
                           LinearImage& outImg, std::string& outError);
     static bool extractRawThumb(const std::string& path, std::vector<uint8_t>& outJpeg);
-    static bool fromSrgbRgba(const uint8_t* rgba, int width, int height, LinearImage& outImg);
+    static bool fromSrgbRgba(const uint8_t* rgba, int width, int height, LinearImage& outImg,
+                             size_t rowStrideBytes = 0);
 
     // Fast in-memory linear downsample for live film-roll strip thumbnails (zero re-decode)
     static bool createDownsampled(const LinearImage& src, int maxDim, LinearImage& outMini);
 
-    bool render(const LinearImage& img, const DevelopParams& params, uint8_t* outRgba) const;
+    bool render(const LinearImage& img, const DevelopParams& params, uint8_t* outRgba,
+                size_t rowStrideBytes = 0) const;
     const std::vector<uint8_t>* getBuiltinLut(int index) const {
         if (index < 0 || index >= BUILTIN_FILM_COUNT) return nullptr;
         return &builtinLuts_[index];

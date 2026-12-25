@@ -1,3 +1,7 @@
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
+
 plugins {
     kotlin("jvm") version "2.0.21"
     id("org.jetbrains.kotlin.plugin.compose") version "2.0.21"
@@ -28,6 +32,11 @@ dependencies {
     implementation("org.openpnp:opencv:4.9.0-0")
     // Official ZXing core for standards-compliant QR codes on recipe share cards (Apache-2.0)
     implementation("com.google.zxing:core:3.5.3")
+    // Mature open-source OpenAI/DeepSeek Kotlin SDK (streaming + typed Function Calling) & Compose M3 Markdown
+    implementation("com.aallam.openai:openai-client:4.0.1")
+    implementation("io.ktor:ktor-client-okhttp:3.0.2")
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
+    implementation("com.mikepenz:multiplatform-markdown-renderer-m3:0.29.0")
 }
 application { mainClass.set("DesktopKt") }
 val shared = file("../app/src/main/java/com/lx3/mfilm")
@@ -37,8 +46,33 @@ kotlin.sourceSets.main {
 }
 sourceSets.main { resources.srcDir("../app/src/main/assets") }
 tasks.register<Sync>("bundle") {
-    from(configurations.runtimeClasspath, tasks.jar)
+    val rtFiles = configurations.runtimeClasspath
+    from(rtFiles.map { cfg -> cfg.files.filterNot { it.name.startsWith("opencv-") } }, tasks.jar)
     into(layout.buildDirectory.dir("bundle"))
+    doLast {
+        // Strip unused Linux/macOS/x86_32/ARM native binaries from opencv-*.jar (~80 MB saved on Windows portable zip)
+        val cvJar = rtFiles.get().files.firstOrNull { it.name.startsWith("opencv-") }
+        if (cvJar != null) {
+            val dst = layout.buildDirectory.file("bundle/${cvJar.name}").get().asFile
+            ZipFile(cvJar).use { zin ->
+                ZipOutputStream(dst.outputStream().buffered()).use { zout ->
+                    val entries = zin.entries()
+                    while (entries.hasMoreElements()) {
+                        val e = entries.nextElement()
+                        val n = e.name
+                        if (n.startsWith("nu/pattern/opencv/linux/") ||
+                            n.startsWith("nu/pattern/opencv/osx/") ||
+                            n.startsWith("nu/pattern/opencv/windows/x86_32/") ||
+                            n.startsWith("nu/pattern/opencv/windows/ARM")
+                        ) continue
+                        zout.putNextEntry(ZipEntry(n))
+                        if (!e.isDirectory) zin.getInputStream(e).use { inp -> inp.copyTo(zout) }
+                        zout.closeEntry()
+                    }
+                }
+            }
+        }
+    }
 }
 tasks.register("resolveDesktop") { doLast { configurations.runtimeClasspath.get().files.forEach { println(it.name) } } }
 
@@ -54,6 +88,62 @@ tasks.register<JavaExec>("mcp") {
     systemProperty("java.library.path",dist.resolve("native").absolutePath)
     environment("PATH",dist.resolve("native").absolutePath+";"+System.getenv("PATH"))
     maxHeapSize="3g"
+}
+
+tasks.register<JavaExec>("guardrailTest") {
+    dependsOn(tasks.testClasses)
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("GuardrailTestKt")
+    val dist = layout.buildDirectory.get().asFile
+    systemProperty("ccd.home", dist.absolutePath)
+    systemProperty("ccd.data", dist.resolve("guardrail-data").absolutePath)
+    systemProperty("ccd.output", dist.resolve("guardrail-output").absolutePath)
+    systemProperty("java.library.path", dist.resolve("native").absolutePath)
+    environment("PATH", dist.resolve("native").absolutePath + ";" + System.getenv("PATH"))
+    jvmArgs("-Dfile.encoding=UTF-8")
+    maxHeapSize = "2g"
+}
+
+tasks.register<JavaExec>("v21smoke") {
+    dependsOn(tasks.testClasses)
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("V21SmokeKt")
+    val dist = layout.buildDirectory.get().asFile
+    systemProperty("ccd.home", dist.absolutePath)
+    systemProperty("ccd.data", dist.resolve("v21smoke-data").absolutePath)
+    systemProperty("ccd.output", dist.resolve("v21smoke-output").absolutePath)
+    systemProperty("java.library.path", dist.resolve("native").absolutePath)
+    environment("PATH", dist.resolve("native").absolutePath + ";" + System.getenv("PATH"))
+    jvmArgs("-Dfile.encoding=UTF-8")
+    maxHeapSize = "3g"
+}
+
+tasks.register<JavaExec>("aiStress") {
+    dependsOn(tasks.testClasses)
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("MultiTurnStressTestKt")
+    val dist = layout.buildDirectory.get().asFile
+    systemProperty("ccd.home", dist.absolutePath)
+    systemProperty("ccd.data", dist.resolve("aistress-data").absolutePath)
+    systemProperty("ccd.output", dist.resolve("aistress-output").absolutePath)
+    systemProperty("java.library.path", dist.resolve("native").absolutePath)
+    environment("PATH", dist.resolve("native").absolutePath + ";" + System.getenv("PATH"))
+    jvmArgs("-Dfile.encoding=UTF-8")
+    maxHeapSize = "3g"
+}
+
+tasks.register<JavaExec>("v2LiveTest") {
+    dependsOn(tasks.testClasses)
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("V2LiveTestKt")
+    val dist = layout.buildDirectory.get().asFile
+    systemProperty("ccd.home", dist.absolutePath)
+    systemProperty("ccd.data", dist.resolve("v2live-data").absolutePath)
+    systemProperty("ccd.output", dist.resolve("v2live-output").absolutePath)
+    systemProperty("java.library.path", dist.resolve("native").absolutePath)
+    environment("PATH", dist.resolve("native").absolutePath + ";" + System.getenv("PATH"))
+    jvmArgs("-Dfile.encoding=UTF-8")
+    maxHeapSize = "3g"
 }
 
 tasks.register<JavaExec>("smoke") {

@@ -58,8 +58,15 @@ fun main(args: Array<String>) {
                 // Always track modifier keys for Ctrl+Click / Shift+Click multi-selection
                 controller.ctrlDown = e.isCtrlPressed
                 controller.shiftDown = e.isShiftPressed
-                // Ignore single-key shortcuts while typing inside a dialog text field
-                val hasActiveModal = controller.showExportDialog || controller.showDeleteDialog || controller.showSettingsDialog || controller.showAiOptimizeDialog || controller.showAiCommandDialog || controller.textInputActive
+                // Ignore single-key shortcuts while typing inside a dialog or AI chat text field
+                val hasActiveModal = controller.showExportDialog ||
+                    controller.showDeleteDialog ||
+                    controller.showSettingsDialog ||
+                    controller.showAiOptimizeDialog ||
+                    controller.showAiCommandDialog ||
+                    controller.showLanRelayDialog ||
+                    controller.showShortcutsDialog ||
+                    controller.textInputActive
                 val inEditor = vm.editorState.value.activePhoto != null
                 val ch = e.utf16CodePoint
                 if (legacyMode) {
@@ -84,6 +91,7 @@ fun main(args: Array<String>) {
                         controller.showExportDialog = false
                         controller.showDeleteDialog = false
                         controller.showSettingsDialog = false
+                        controller.showLanRelayDialog = false
                         controller.showShortcutsDialog = false
                         true
                     } else false
@@ -220,7 +228,8 @@ fun main(args: Array<String>) {
                                 when {
                                     first.isDirectory -> vm.openSafCameraFolder(Uri(first.absolutePath))
                                     first.extension.equals("cube", true) -> vm.importCubeLut(Uri(first.absolutePath))
-                                    first.extension.lowercase() in setOf("mp4", "mov", "avi", "mts", "m2ts", "mkv", "mpg", "mpeg") -> {
+                                    first.extension.lowercase() in setOf("mp4", "mov", "avi", "mts", "m2ts", "mkv", "mpg", "mpeg") ||
+                                        (first.extension.lowercase() in setOf("jpg", "jpeg") && com.lx3.mfilm.model.MotionPhotoCodec.isMotionPhoto(first)) -> {
                                         legacyMode = true
                                         vm.openVideoUri(Uri(first.absolutePath))
                                     }
@@ -246,7 +255,7 @@ fun main(args: Array<String>) {
 
             val mcpConfigJson = remember {
                 val cmdFile = File(home.parentFile ?: home, "ccd-film-mcp.cmd")
-                val escaped = cmdFile.absolutePath.replace("\\", "\\\\")
+                val escaped = cmdFile.absolutePath.replace("\\", "\\\\").replace("\"", "\\\"")
                 """
                 {
                   "mcpServers": {
@@ -290,7 +299,10 @@ fun main(args: Array<String>) {
                             }
                         },
                         mcpConfigJson = mcpConfigJson,
-                        onSwitchLegacyMobile = { legacyMode = true }
+                        onSwitchLegacyMobile = {
+                            vm.selectTab(com.lx3.mfilm.model.MainTab.VIDEO)
+                            legacyMode = true
+                        }
                     )
                 }
             }

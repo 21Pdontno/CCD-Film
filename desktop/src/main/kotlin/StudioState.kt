@@ -26,7 +26,8 @@ enum class RightInspectorTab(val label: String) {
     ADJUST("调色"),
     FILM("胶片"),
     RECIPES("配方"),
-    FRAME("边框")
+    FRAME("边框"),
+    AI_CHAT("AI暗房")
 }
 
 sealed class LibraryFilter {

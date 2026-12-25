@@ -83,11 +83,18 @@ Java_com_lx3_mfilm_nativebridge_NativeFilmEngine_nativeLoadBuiltinLut(
     JNIEnv* env, jobject /*thiz*/, jint index, jbyteArray data) {
     if (!data) return JNI_FALSE;
     jsize len = env->GetArrayLength(data);
+    if (len <= 0) return JNI_FALSE;
     jbyte* ptr = env->GetByteArrayElements(data, nullptr);
     if (!ptr) return JNI_FALSE;
 
-    std::unique_lock<std::shared_mutex> lock(gEngineMutex);
-    bool ok = engine().loadBuiltinLut(index, reinterpret_cast<const uint8_t*>(ptr), static_cast<size_t>(len));
+    bool ok = false;
+    try {
+        std::unique_lock<std::shared_mutex> lock(gEngineMutex);
+        ok = engine().loadBuiltinLut(index, reinterpret_cast<const uint8_t*>(ptr), static_cast<size_t>(len));
+    } catch (const std::exception& e) {
+        LOGE("loadBuiltinLut exception: %s", e.what());
+        ok = false;
+    }
     env->ReleaseByteArrayElements(data, ptr, JNI_ABORT);
     return ok ? JNI_TRUE : JNI_FALSE;
 }
@@ -97,14 +104,18 @@ Java_com_lx3_mfilm_nativebridge_NativeFilmEngine_nativeLoadCustomCube(
     JNIEnv* env, jobject /*thiz*/, jbyteArray utf8Bytes) {
     if (!utf8Bytes) return env->NewStringUTF("ERR:Empty buffer");
     jsize len = env->GetArrayLength(utf8Bytes);
+    if (len <= 0) return env->NewStringUTF("ERR:Empty buffer");
     jbyte* ptr = env->GetByteArrayElements(utf8Bytes, nullptr);
     if (!ptr) return env->NewStringUTF("ERR:Memory error");
 
     std::string title, err;
     bool ok = false;
-    {
+    try {
         std::unique_lock<std::shared_mutex> lock(gEngineMutex);
         ok = engine().loadCustomCube(reinterpret_cast<const char*>(ptr), static_cast<size_t>(len), title, err);
+    } catch (const std::exception& e) {
+        ok = false;
+        err = e.what();
     }
     env->ReleaseByteArrayElements(utf8Bytes, ptr, JNI_ABORT);
 
@@ -119,15 +130,19 @@ Java_com_lx3_mfilm_nativebridge_NativeFilmEngine_nativeExtractRawThumb(
     JNIEnv* env, jobject /*thiz*/, jstring jPath) {
     if (!jPath) return nullptr;
     const char* cPath = env->GetStringUTFChars(jPath, nullptr);
-    std::string path(cPath ? cPath : "");
+    if (!cPath) return nullptr;
+    std::string path(cPath);
     env->ReleaseStringUTFChars(jPath, cPath);
 
     std::vector<uint8_t> jpeg;
-    {
+    try {
         std::lock_guard<std::mutex> lock(gLibRawMutex);
         if (!lx3::FilmEngine::extractRawThumb(path, jpeg) || jpeg.empty()) {
             return nullptr;
         }
+    } catch (const std::exception& e) {
+        LOGE("extractRawThumb exception: %s", e.what());
+        return nullptr;
     }
     jbyteArray out = env->NewByteArray(static_cast<jsize>(jpeg.size()));
     if (!out) return nullptr;
@@ -140,15 +155,19 @@ Java_com_lx3_mfilm_nativebridge_NativeFilmEngine_nativeDecodeRaw(
     JNIEnv* env, jobject /*thiz*/, jstring jPath, jint maxDim, jboolean halfSize) {
     if (!jPath) return 0L;
     const char* cPath = env->GetStringUTFChars(jPath, nullptr);
-    std::string path(cPath ? cPath : "");
+    if (!cPath) return 0L;
+    std::string path(cPath);
     env->ReleaseStringUTFChars(jPath, cPath);
 
     auto img = std::make_shared<lx3::LinearImage>();
     std::string err;
     bool ok = false;
-    {
+    try {
         std::lock_guard<std::mutex> lock(gLibRawMutex);
         ok = lx3::FilmEngine::decodeRaw(path, maxDim, halfSize == JNI_TRUE, *img, err);
+    } catch (const std::exception& e) {
+        ok = false;
+        err = e.what();
     }
     if (!ok) {
         LOGE("decodeRaw failed (%s): %s", path.c_str(), err.c_str());
@@ -165,17 +184,29 @@ Java_com_lx3_mfilm_nativebridge_NativeFilmEngine_nativeLoadFromBitmap(
     AndroidBitmapInfo info;
     if (AndroidBitmap_getInfo(env, bitmap, &info) != ANDROID_BITMAP_RESULT_SUCCESS) return 0L;
     if (info.format != ANDROID_BITMAP_FORMAT_RGBA_8888) return 0L;
+    if (info.width == 0 || info.height == 0 ||
+        static_cast<uint64_t>(info.stride) < static_cast<uint64_t>(info.width) * 4ULL) {
+        LOGE("Invalid bitmap stride: %ux%u stride=%u", info.width, info.height, info.stride);
+        return 0L;
+    }
 
     void* pixels = nullptr;
-    if (AndroidBitmap_lockPixels(env, bitmap, &pixels) != ANDROID_BITMAP_RESULT_SUCCESS) return 0L;
+    if (AndroidBitmap_lockPixels(env, bitmap, &pixels) != ANDROID_BITMAP_RESULT_SUCCESS || !pixels) return 0L;
 
     auto img = std::make_shared<lx3::LinearImage>();
-    bool ok = lx3::FilmEngine::fromSrgbRgba(
-        reinterpret_cast<const uint8_t*>(pixels),
-        static_cast<int>(info.width),
-        static_cast<int>(info.height),
-        *img
-    );
+    bool ok = false;
+    try {
+        ok = lx3::FilmEngine::fromSrgbRgba(
+            reinterpret_cast<const uint8_t*>(pixels),
+            static_cast<int>(info.width),
+            static_cast<int>(info.height),
+            *img,
+            static_cast<size_t>(info.stride)
+        );
+    } catch (const std::exception& e) {
+        LOGE("fromSrgbRgba exception: %s", e.what());
+        ok = false;
+    }
     AndroidBitmap_unlockPixels(env, bitmap);
 
     if (!ok) return 0L;
@@ -187,9 +218,14 @@ Java_com_lx3_mfilm_nativebridge_NativeFilmEngine_nativeCreateMiniHandle(
     JNIEnv* /*env*/, jobject /*thiz*/, jlong srcHandle, jint maxDim) {
     auto src = acquireImage(srcHandle);
     if (!src) return 0L;
-    auto mini = std::make_shared<lx3::LinearImage>();
-    if (!lx3::FilmEngine::createDownsampled(*src, maxDim, *mini)) return 0L;
-    return registerImage(std::move(mini));
+    try {
+        auto mini = std::make_shared<lx3::LinearImage>();
+        if (!lx3::FilmEngine::createDownsampled(*src, maxDim, *mini)) return 0L;
+        return registerImage(std::move(mini));
+    } catch (const std::exception& e) {
+        LOGE("createMiniHandle exception: %s", e.what());
+        return 0L;
+    }
 }
 
 JNIEXPORT jintArray JNICALL
@@ -223,6 +259,9 @@ Java_com_lx3_mfilm_nativebridge_NativeFilmEngine_nativeRenderToBitmap(
     jfloat vignetteScale,
     jint printPaper,
     jboolean bypassOriginal,
+    jfloatArray hsl18,
+    jint lightLeakStyle,
+    jfloat lightLeakStrength,
     jobject outBitmap) {
     auto img = acquireImage(handle);
     if (!img || !outBitmap) return JNI_FALSE;
@@ -234,9 +273,13 @@ Java_com_lx3_mfilm_nativebridge_NativeFilmEngine_nativeRenderToBitmap(
         LOGE("Bitmap size mismatch: bitmap=%ux%u img=%dx%d", info.width, info.height, img->width, img->height);
         return JNI_FALSE;
     }
+    if (static_cast<uint64_t>(info.stride) < static_cast<uint64_t>(info.width) * 4ULL) {
+        LOGE("Invalid outBitmap stride: %ux%u stride=%u", info.width, info.height, info.stride);
+        return JNI_FALSE;
+    }
 
     void* pixels = nullptr;
-    if (AndroidBitmap_lockPixels(env, outBitmap, &pixels) != ANDROID_BITMAP_RESULT_SUCCESS) return JNI_FALSE;
+    if (AndroidBitmap_lockPixels(env, outBitmap, &pixels) != ANDROID_BITMAP_RESULT_SUCCESS || !pixels) return JNI_FALSE;
 
     lx3::DevelopParams params;
     params.filmIndex = filmIndex;
@@ -254,11 +297,19 @@ Java_com_lx3_mfilm_nativebridge_NativeFilmEngine_nativeRenderToBitmap(
     params.vignetteScale = vignetteScale;
     params.printPaper = printPaper;
     params.bypassOriginal = (bypassOriginal == JNI_TRUE);
+    if (hsl18 && env->GetArrayLength(hsl18) >= 18) {
+        env->GetFloatArrayRegion(hsl18, 0, 18, params.hsl);
+    }
+    params.lightLeakStyle = lightLeakStyle;
+    params.lightLeakStrength = lightLeakStrength;
 
     bool ok = false;
-    {
+    try {
         std::shared_lock<std::shared_mutex> lock(gEngineMutex);
-        ok = engine().render(*img, params, reinterpret_cast<uint8_t*>(pixels));
+        ok = engine().render(*img, params, reinterpret_cast<uint8_t*>(pixels), static_cast<size_t>(info.stride));
+    } catch (const std::exception& e) {
+        LOGE("renderToBitmap exception: %s", e.what());
+        ok = false;
     }
     AndroidBitmap_unlockPixels(env, outBitmap);
     return ok ? JNI_TRUE : JNI_FALSE;
@@ -286,7 +337,10 @@ Java_com_lx3_mfilm_nativebridge_NativeFilmEngine_nativeRenderRgbaFrame(
     jfloat vignetteScale,
     jint printPaper,
     jboolean bypassOriginal,
-    jint frameSeed) {
+    jint frameSeed,
+    jfloatArray hsl18,
+    jint lightLeakStyle,
+    jfloat lightLeakStrength) {
     if (!inDirectBuf || !outDirectBuf || width <= 0 || height <= 0) return JNI_FALSE;
     const auto* inPtr = reinterpret_cast<const uint8_t*>(env->GetDirectBufferAddress(inDirectBuf));
     auto* outPtr = reinterpret_cast<uint8_t*>(env->GetDirectBufferAddress(outDirectBuf));
@@ -295,29 +349,39 @@ Java_com_lx3_mfilm_nativebridge_NativeFilmEngine_nativeRenderRgbaFrame(
         return JNI_FALSE;
     }
 
-    lx3::LinearImage img;
-    if (!lx3::FilmEngine::fromSrgbRgba(inPtr, width, height, img)) return JNI_FALSE;
+    try {
+        lx3::LinearImage img;
+        if (!lx3::FilmEngine::fromSrgbRgba(inPtr, width, height, img)) return JNI_FALSE;
 
-    lx3::DevelopParams params;
-    params.filmIndex = filmIndex;
-    params.intensity = intensity;
-    params.exposureEv = exposureEv;
-    params.warmth = warmth;
-    params.tint = tint;
-    params.pushStops = pushStops;
-    params.bwFilter = bwFilter;
-    params.halationScale = halationScale;
-    params.halationThreshold = halationThreshold;
-    params.bloomScale = bloomScale;
-    params.grainScale = grainScale;
-    params.grainSize = grainSize;
-    params.vignetteScale = vignetteScale;
-    params.printPaper = printPaper;
-    params.bypassOriginal = (bypassOriginal == JNI_TRUE);
-    params.frameSeed = static_cast<uint32_t>(frameSeed);
+        lx3::DevelopParams params;
+        params.filmIndex = filmIndex;
+        params.intensity = intensity;
+        params.exposureEv = exposureEv;
+        params.warmth = warmth;
+        params.tint = tint;
+        params.pushStops = pushStops;
+        params.bwFilter = bwFilter;
+        params.halationScale = halationScale;
+        params.halationThreshold = halationThreshold;
+        params.bloomScale = bloomScale;
+        params.grainScale = grainScale;
+        params.grainSize = grainSize;
+        params.vignetteScale = vignetteScale;
+        params.printPaper = printPaper;
+        params.bypassOriginal = (bypassOriginal == JNI_TRUE);
+        params.frameSeed = static_cast<uint32_t>(frameSeed);
+        if (hsl18 && env->GetArrayLength(hsl18) >= 18) {
+            env->GetFloatArrayRegion(hsl18, 0, 18, params.hsl);
+        }
+        params.lightLeakStyle = lightLeakStyle;
+        params.lightLeakStrength = lightLeakStrength;
 
-    std::shared_lock<std::shared_mutex> lock(gEngineMutex);
-    return engine().render(img, params, outPtr) ? JNI_TRUE : JNI_FALSE;
+        std::shared_lock<std::shared_mutex> lock(gEngineMutex);
+        return engine().render(img, params, outPtr) ? JNI_TRUE : JNI_FALSE;
+    } catch (const std::exception& e) {
+        LOGE("renderRgbaFrame exception: %s", e.what());
+        return JNI_FALSE;
+    }
 }
 
 JNIEXPORT jbyteArray JNICALL
@@ -359,15 +423,21 @@ static jlong prepareLinearImpl(
     const int ch = std::clamp(int(std::lround(std::min(float(h),w/safeRatio)/safeZoom)),1,h);
     const int left = std::clamp(int(std::lround((w-cw)*(1-safePanX)*.5f)),0,w-cw);
     const int top = std::clamp(int(std::lround((h-ch)*(1-safePanY)*.5f)),0,h-ch);
+    if (static_cast<uint64_t>(cw) * static_cast<uint64_t>(ch) > 100000000ULL) return 0;
+    float sp[26];
+    for (int i = 0; i < 26; ++i) sp[i] = std::isfinite(p[i]) ? p[i] : 0.f;
     try {
         auto out = std::make_shared<lx3::LinearImage>();
         out->width=cw; out->height=ch; out->fromRaw=src->fromRaw; out->autoEv=src->autoEv; out->seed=src->seed;
-        out->lin.resize(size_t(cw)*ch*3);
+        out->lin.resize(static_cast<size_t>(cw) * static_cast<size_t>(ch) * 3u);
         auto strength=[](float v) { v=std::clamp(v,0.f,1.f); return v*(.65f+.35f*v); };
-        const float slim=strength(p[16]), jaw=strength(p[25]), soften=strength(p[8]);
+        const float slim=strength(sp[16]), jaw=strength(sp[25]), soften=strength(sp[8]);
+        const float waistVal = std::clamp(sp[17], 0.f, 1.f);
+        const float waistXNorm = std::clamp(sp[22], 0.f, 1.f);
+        const float waistYNorm = std::clamp(sp[23], 0.f, 1.f);
         std::vector<portrait::Face> faces;
         if(slim || jaw || soften) for(int i=26;i<count;i+=37) {
-            if(p[i+2]*w>1) faces.emplace_back(p+i,w,h);
+            if(std::isfinite(p[i+2]) && p[i+2]*w>1) faces.emplace_back(p+i,w,h);
         }
         std::vector<LiquifyPush> strokes;
         if (liqData && liqCount >= 6) {
@@ -410,9 +480,9 @@ static jlong prepareLinearImpl(
                 }
                 sx+=best.x; fy+=best.y;
             }
-            if (p[17] > 1e-4f) {
+            if (waistVal > 1e-4f) {
                 // Compact C2 Wendland hourglass torso warp: stays tight on the waist without bending adjacent arms.
-                const float wx = p[22] * w, wy = p[23] * h;
+                const float wx = waistXNorm * w, wy = waistYNorm * h;
                 const float rx = std::max(32.f, 0.175f * w);
                 const float ry = std::max(36.f, 0.24f * h);
                 const float u = (sx - wx) / rx;
@@ -421,9 +491,8 @@ static jlong prepareLinearImpl(
                 if (au < 1.f && av < 1.f) {
                     const float envV = portrait::wendlandC2(av);
                     const float envH = (1.f - au * au) * (1.f - au * au);
-                    const float waistAmt = std::clamp(p[17], 0.f, 1.f);
-                    sx += (sx - wx) * (0.48f * waistAmt * envV * envH);
-                    fy -= (fy - wy) * (0.05f * waistAmt * envV * envH);
+                    sx += (sx - wx) * (0.48f * waistVal * envV * envH);
+                    fy -= (fy - wy) * (0.05f * waistVal * envV * envH);
                 }
             }
             if (!std::isfinite(fy)) fy = float(top + y);
@@ -444,20 +513,20 @@ static jlong prepareLinearImpl(
             const float l=std::min(lum,1.f);
             const float mid=4*l*(1-l);
             const float invL=1.f-l;
-            const float whitesAmt=std::clamp(p[9],-1.f,1.f);
-            const float blacksAmt=std::clamp(p[10],-1.f,1.f);
-            const float fadeAmt=std::clamp(p[12],0.f,1.f);
+            const float whitesAmt=std::clamp(sp[9],-1.f,1.f);
+            const float blacksAmt=std::clamp(sp[10],-1.f,1.f);
+            const float fadeAmt=std::clamp(sp[12],0.f,1.f);
             // Highlights also recover linear RAW headroom above 1.0 when pulled negative.
-            const float hiHeadroom=lum>1.f ? (lum-1.f)*std::min(0.f,p[5])*.45f : 0.f;
-            const float delta=mid*(.22f*p[0]+.16f*p[1]*(1.4f-l))
-                +.45f*p[6]*invL*invL*std::min(1.f,l*8)
-                +.45f*p[5]*l*l*std::min(1.f,invL*8)+hiHeadroom
+            const float hiHeadroom=lum>1.f ? (lum-1.f)*std::min(0.f,std::clamp(sp[5],-1.f,1.f))*.45f : 0.f;
+            const float delta=mid*(.22f*std::clamp(sp[0],-1.f,1.f)+.16f*std::clamp(sp[1],-1.f,1.f)*(1.4f-l))
+                +.45f*std::clamp(sp[6],-1.f,1.f)*invL*invL*std::min(1.f,l*8)
+                +.45f*std::clamp(sp[5],-1.f,1.f)*l*l*std::min(1.f,invL*8)+hiHeadroom
                 +.30f*whitesAmt*l*l*(.35f+.65f*std::min(lum,2.f))
                 +.22f*blacksAmt*invL*invL*invL
                 +.09f*fadeAmt*invL*invL
-                +(lum-.5f)*.75f*p[2];
+                +(lum-.5f)*.75f*std::clamp(sp[2],-1.f,1.f);
             const float chroma=std::min(1.f,*std::max_element(c,c+3)-*std::min_element(c,c+3));
-            const float sat=std::max(0.f,1+p[3]+p[4]*(1-chroma)*(1-chroma)*.8f);
+            const float sat=std::max(0.f,1+std::clamp(sp[3],-1.f,1.f)+std::clamp(sp[4],-1.f,1.f)*(1-chroma)*(1-chroma)*.8f);
             // Spatial ops (chromaNoise, skin smoothing, clarity, sharpness) now execute via OpenCV in OpenCvOps.kt.
             for(int k=0;k<3;++k){
                 out->lin[(size_t(y)*cw+x)*3+k]=uint16_t(std::lround(std::clamp(
@@ -465,7 +534,7 @@ static jlong prepareLinearImpl(
             }
         }
         return registerImage(out);
-    } catch(const std::bad_alloc&) { return 0; }
+    } catch(const std::exception&) { return 0; }
 }
 
 // Prepare an independent linear RGB source; preserve RAW headroom, metering and grain seed.

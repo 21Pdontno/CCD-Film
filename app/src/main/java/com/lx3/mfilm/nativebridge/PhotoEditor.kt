@@ -9,12 +9,12 @@ internal val faceIndices = listOf(33,263,1,61,291,234,454,93,323,132,361,58,288,
 object PhotoEditor {
     fun locateFace(context: Context, src: Bitmap) = PlatformLandmarks.locateFace(context,src)
 
-    // 26 controls followed by 37 floats per face. No landmark data enters saved recipes.
-    private fun FaceRegion?.geometry(): FloatArray {
-        if(this==null) return floatArrayOf()
-        return (listOf(this)+additionalFaces).take(16).flatMap { f ->
-            listOf(f.x,f.y,f.eyeSpan) + if(f.contour.size==34) f.contour else
-                listOf(f.leftJawX,f.leftJawY,f.rightJawX,f.rightJawY)+List(30){0f}
+    // 26 controls followed by 37 floats per active (non-skipped) face. No landmark data enters saved recipes.
+    private fun FaceRegion?.geometry(skippedIndices: Set<Int>): FloatArray {
+        if (this == null) return floatArrayOf()
+        return activeFaces(skippedIndices).flatMap { f ->
+            listOf(f.x, f.y, f.eyeSpan) + if (f.contour.size == 34) f.contour else
+                listOf(f.leftJawX, f.leftJawY, f.rightJawX, f.rightJawY) + List(30) { 0f }
         }.toFloatArray()
     }
 
@@ -34,12 +34,17 @@ object PhotoEditor {
     internal fun renderSource(handle: Long, a: PhotoAdjustments, face: FaceRegion?,
                               original: Boolean, render: (Long, Bitmap) -> Boolean): Bitmap? {
         val strokes = a.safeLiquifyStrokes
-        val neutral = a.copy(frameX=0f,frameY=0f,frameZoom=1f,liquifyStrokes=strokes)==PhotoAdjustments()
+        val skipped = a.safeSkippedFaceIndices
+        val neutral = a.copy(
+            frameX = 0f, frameY = 0f, frameZoom = 1f,
+            liquifyStrokes = strokes, skippedFaceIndices = emptySet(),
+            hsl = com.lx3.mfilm.model.HslAdjustments()
+        ) == PhotoAdjustments()
         val prepared = if(original || neutral) handle else nativePrepareWithLiquify(handle, floatArrayOf(
             a.brightness,a.brilliance,a.contrast,a.saturation,a.vibrance,a.highlights,a.shadows,
             0f,0f,a.whites,a.blacks,0f,a.fade,0f,0f,0f,
             a.slim,a.waist,a.ratio,a.zoom,a.x,a.y,a.waistX,a.waistY,0f,a.jawTrim) +
-            face.geometry(), strokes.toFloatArray())
+            face.geometry(skipped), strokes.toFloatArray())
         if(prepared==0L) return null
         try {
             val (w,h)=NativeFilmEngine.getImageSize(prepared) ?: return null

@@ -934,22 +934,40 @@ static bool parse_3floats(const char* p, const char* end, float* dst)
 // Resolve .cube file format notes:
 // https://resolve.cafe/developers/luts/
 
-smcube_luts* smcube_load_from_file_resolve_cube(const char* path)
+struct smcube_line_reader
 {
-    if (path == nullptr)
-        return nullptr;
+    FILE* f = nullptr;
+    const char* cur = nullptr;
+    const char* end = nullptr;
 
-    FILE* f = fopen(path, "rb");
-    if (f == nullptr)
-        return nullptr;
+    char* next(char* buf, size_t buf_size)
+    {
+        if (f != nullptr)
+            return fgets(buf, int(buf_size), f);
+        if (cur == nullptr || cur >= end || buf_size < 2)
+            return nullptr;
+        size_t i = 0;
+        while (cur < end && i + 1 < buf_size)
+        {
+            char ch = *cur++;
+            buf[i++] = ch;
+            if (ch == '\n')
+                break;
+        }
+        buf[i] = '\0';
+        return buf;
+    }
+};
 
+static smcube_luts* smcube_parse_resolve_cube(smcube_line_reader& reader)
+{
     char buf[1000] = {};
     std::string title;
 
     // read header
     int dim_3d = 0, dim_1d = 0;
     while (true) {
-        char* res = fgets(buf, sizeof(buf)-1, f);
+        char* res = reader.next(buf, sizeof(buf) - 1);
         if (!res)
             break;
         if (buf[0] >= '+' && buf[0] <= '9') // line starts with a number: header is done
@@ -979,15 +997,12 @@ smcube_luts* smcube_load_from_file_resolve_cube(const char* path)
     }
 
     // validate header
-    if (dim_1d < 0 || dim_1d > 65536 || dim_3d < 0 || dim_3d > 4096 || (dim_1d == 0 && dim_3d == 0))
-    {
-        fclose(f);
+    if (dim_1d < 0 || dim_1d > 65536 || dim_3d < 0 || dim_3d > 129 || (dim_1d == 0 && dim_3d == 0))
         return nullptr;
-    }
 
     // allocate memory for the data
-    size_t floats_1d = dim_1d > 0 ? dim_1d * 3 : 0;
-    size_t floats_3d = dim_3d > 0 ? dim_3d * dim_3d * dim_3d * 3 : 0;
+    size_t floats_1d = dim_1d > 0 ? size_t(dim_1d) * 3 : 0;
+    size_t floats_3d = dim_3d > 0 ? size_t(dim_3d) * size_t(dim_3d) * size_t(dim_3d) * 3 : 0;
 
     smcube_luts* luts = new smcube_luts();
     luts->title = title;
@@ -1020,20 +1035,21 @@ smcube_luts* smcube_load_from_file_resolve_cube(const char* path)
 
     // read data
     size_t read_1d = 0, read_3d = 0;
+    size_t max_3d = size_t(dim_3d) * size_t(dim_3d) * size_t(dim_3d);
     while (true) {
         // note: first data line is already in buf
         float xyz[3];
         bool xyzvalid = parse_3floats(buf, buf + strlen(buf), xyz);
         if (xyzvalid)
         {
-            if (dim_1d > 0 && read_1d < dim_1d)
+            if (dim_1d > 0 && read_1d < size_t(dim_1d))
             {
                 ((float*)lut1d.data)[read_1d * 3 + 0] = xyz[0];
                 ((float*)lut1d.data)[read_1d * 3 + 1] = xyz[1];
                 ((float*)lut1d.data)[read_1d * 3 + 2] = xyz[2];
                 ++read_1d;
             }
-            else if (dim_3d > 0 && read_3d < dim_3d * dim_3d * dim_3d)
+            else if (dim_3d > 0 && read_3d < max_3d)
             {
                 ((float*)lut3d.data)[read_3d * 3 + 0] = xyz[0];
                 ((float*)lut3d.data)[read_3d * 3 + 1] = xyz[1];
@@ -1042,26 +1058,49 @@ smcube_luts* smcube_load_from_file_resolve_cube(const char* path)
             }
             else
             {
-                fclose(f);
                 smcube_free(luts);
                 return nullptr;
             }
         }
 
         // read next data line
-        char* res = fgets(buf, sizeof(buf), f);
+        char* res = reader.next(buf, sizeof(buf) - 1);
         if (!res)
             break;
     }
 
-    fclose(f);
-
-    if (dim_1d > 0 && read_1d != dim_1d || dim_3d > 0 && read_3d != dim_3d * dim_3d * dim_3d)
+    if ((dim_1d > 0 && read_1d != size_t(dim_1d)) || (dim_3d > 0 && read_3d != max_3d))
     {
         smcube_free(luts);
         return nullptr;
     }
     return luts;
+}
+
+smcube_luts* smcube_load_from_file_resolve_cube(const char* path)
+{
+    if (path == nullptr)
+        return nullptr;
+
+    FILE* f = fopen(path, "rb");
+    if (f == nullptr)
+        return nullptr;
+
+    smcube_line_reader reader;
+    reader.f = f;
+    smcube_luts* luts = smcube_parse_resolve_cube(reader);
+    fclose(f);
+    return luts;
+}
+
+smcube_luts* smcube_load_from_memory_resolve_cube(const char* data, size_t size)
+{
+    if (data == nullptr || size == 0)
+        return nullptr;
+    smcube_line_reader reader;
+    reader.cur = data;
+    reader.end = data + size;
+    return smcube_parse_resolve_cube(reader);
 }
 
 static bool is_lut_supported_by_resolve_cube(const smcube_lut& lut)

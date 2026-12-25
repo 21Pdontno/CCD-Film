@@ -109,6 +109,7 @@ data class FrameStudioState(
 data class VideoStudioState(
     val sourcePath: String? = null,
     val sourceName: String = "",
+    val isFromLivePhoto: Boolean = false,
     val width: Int = 0,
     val height: Int = 0,
     val durationMs: Long = 0L,
@@ -116,6 +117,7 @@ data class VideoStudioState(
     val positionMs: Long = 0L,
     val trimStartMs: Long = 0L,
     val trimEndMs: Long = 0L,
+    val coverMs: Long = 0L,
     val isPlaying: Boolean = false,
     val isComparingOriginal: Boolean = false,
     val muteAudio: Boolean = false,
@@ -140,7 +142,1127 @@ class MainViewModel @JvmOverloads constructor(application: Application, autoConn
     private val aiConfigStore = AiConfigStore(appContext)
     private val _aiConfig = MutableStateFlow(aiConfigStore.load())
     val aiConfig: StateFlow<AiConfig> = _aiConfig.asStateFlow()
-    private val _aiMetricsCache = mutableMapOf<String, PhotoMetrics>()
+    private val _aiMetricsCache = java.util.concurrent.ConcurrentHashMap<String, PhotoMetrics>()
+    private val _aiFacesScannedKeys = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    @Volatile private var cachedYuNetModelPath: String? = null
+    private val yuNetModelLock = Any()
+    private val inFlightBatchIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private var tweakPersistJob: Job? = null
+    /** Optional hook so Desktop Studio keeps its catalog JSON in lockstep with AI/batch mutations. */
+    var onCatalogChangedByAi: ((Map<String, PhotoCatalogEntry>) -> Unit)? = null
+    /** Optional hook so Desktop Studio handles confirmed AI batch exports using its own output dir. */
+    var desktopBatchExportHandler: ((List<CameraPhotoItem>, Boolean, String) -> Unit)? = null
+
+    fun syncExternalCatalogEntries(entries: Map<String, PhotoCatalogEntry>) {
+        if (entries.isEmpty()) return
+        val cur = _catalogEntries.value
+        if (cur != entries) _catalogEntries.value = entries
+    }
+
+    private fun ensureYuNetModelPath(): String? {
+        cachedYuNetModelPath?.let { if (File(it).length() > 10_000L) return it }
+        return synchronized(yuNetModelLock) {
+            cachedYuNetModelPath?.let { if (File(it).length() > 10_000L) return@synchronized it }
+            val target = File(appContext.cacheDir, com.lx3.mfilm.nativebridge.YuNetFaceDetector.MODEL_ASSET_NAME)
+            if (!target.isFile || target.length() < 10_000L) {
+                runCatching {
+                    val tmp = File(appContext.cacheDir, "${target.name}.tmp")
+                    appContext.assets.open(target.name).use { inp ->
+                        tmp.outputStream().use { inp.copyTo(it) }
+                    }
+                    if (!tmp.renameTo(target)) {
+                        tmp.copyTo(target, overwrite = true)
+                        tmp.delete()
+                    }
+                }.onFailure {
+                    logDetectionFailure(it)
+                    return@synchronized null
+                }
+            }
+            target.takeIf { it.isFile && it.length() > 10_000L }?.absolutePath?.also { cachedYuNetModelPath = it }
+        }
+    }
+
+    private suspend fun scanMetricsWithFaces(item: CameraPhotoItem, yunetPath: String?): PhotoMetrics? {
+        val k = photoCatalogKey(item)
+        val cached = _aiMetricsCache[k]
+        if (cached != null && k in _aiFacesScannedKeys) return cached
+        val bmp = thumbCache.get(item.id) ?: runCatching { usbManager.loadThumbnail(item) }.getOrNull() ?: return cached
+        val dets = if (yunetPath != null) {
+            com.lx3.mfilm.nativebridge.YuNetFaceDetector.detect(yunetPath, bmp, maxDim = 640)
+        } else emptyList()
+        val primaryFace = dets.firstOrNull()?.toFallbackFaceRegion(bmp.width, bmp.height)
+        return PhotoAnalyzer.analyzeBitmap(
+            k, item.baseName, item.lastModified, bmp,
+            face = primaryFace,
+            detectedFaceCount = dets.size
+        ).also {
+            if (it.metricsValid) {
+                _aiMetricsCache[k] = it
+                if (yunetPath != null) _aiFacesScannedKeys += k
+            }
+        }
+    }
+
+    private val chatStore = com.lx3.mfilm.ai.DarkroomChatStore(appContext)
+    private val _chatState = MutableStateFlow(
+        com.lx3.mfilm.ui.screens.AiChatUiState(
+            sessions = chatStore.listSessions().ifEmpty {
+                listOf(chatStore.getOrCreateForProject("default", "默认暗房项目"))
+            }
+        ).let { st -> st.copy(activeSessionId = st.sessions.firstOrNull()?.id) }
+    )
+    val chatState: StateFlow<com.lx3.mfilm.ui.screens.AiChatUiState> = _chatState.asStateFlow()
+    private var chatJob: Job? = null
+
+    private fun currentProjectKeyAndTitle(): Pair<String, String> {
+        val photos = usbPhotos.value
+        val active = _editorState.value.activePhoto
+        val conn = connectionState.value
+        return when {
+            active?.folderName?.isNotBlank() == true -> "folder:${active.folderName}" to active.folderName
+            conn is CameraConnectionState.ConnectedMsc && conn.volumeLabel.isNotBlank() ->
+                "card:${conn.volumeLabel}" to "相机卡 · ${conn.volumeLabel}"
+            photos.isNotEmpty() && photos.first().folderName.isNotBlank() ->
+                "folder:${photos.first().folderName}" to photos.first().folderName
+            active != null -> "photo:${active.baseName}" to "单图 · ${active.baseName.take(14)}"
+            else -> "default" to "默认暗房项目"
+        }
+    }
+
+    fun syncChatProjectForCurrentSource() {
+        val (key, title) = currentProjectKeyAndTitle()
+        val session = chatStore.getOrCreateForProject(key, title)
+        val all = chatStore.listSessions()
+        _chatState.value = _chatState.value.copy(sessions = all, activeSessionId = session.id)
+    }
+
+    fun selectChatSession(sessionId: String) {
+        _chatState.value = _chatState.value.copy(activeSessionId = sessionId)
+    }
+
+    fun createChatSession(title: String) {
+        val (key, _) = currentProjectKeyAndTitle()
+        val s = chatStore.createSession(key, title)
+        _chatState.value = _chatState.value.copy(sessions = chatStore.listSessions(), activeSessionId = s.id)
+    }
+
+    fun renameChatSession(sessionId: String, newTitle: String) {
+        chatStore.renameSession(sessionId, newTitle)
+        _chatState.value = _chatState.value.copy(sessions = chatStore.listSessions())
+    }
+
+    fun clearChatSession(sessionId: String) {
+        chatStore.clearMessages(sessionId)
+        _chatState.value = _chatState.value.copy(sessions = chatStore.listSessions())
+    }
+
+    fun deleteChatSession(sessionId: String) {
+        chatStore.deleteSession(sessionId)
+        val rem = chatStore.listSessions().ifEmpty {
+            listOf(chatStore.getOrCreateForProject("default", "默认暗房项目"))
+        }
+        val nextActive = if (_chatState.value.activeSessionId == sessionId) rem.firstOrNull()?.id else _chatState.value.activeSessionId
+        _chatState.value = _chatState.value.copy(sessions = rem, activeSessionId = nextActive)
+    }
+
+    fun stopChatGeneration() {
+        chatJob?.cancel()
+        chatJob = null
+        _chatState.value = _chatState.value.copy(isSending = false, statusText = null)
+    }
+
+    fun restoreChatSettingsSnapshot(settings: DevelopSettings) {
+        if (_editorState.value.activePhoto == null) {
+            showToast("请先打开一张照片再套用该步骤参数")
+            return
+        }
+        updateSettings { settings }
+        showToast("已切回该暗房版本")
+    }
+
+    /** Pan/zoom the photo inside its Polaroid/35mm/Instax frame when user long-presses & drags the center. */
+    fun panActiveFrameCrop(dx: Float, dy: Float, zoomFactor: Float = 1f) {
+        val cur = _editorState.value.settings
+        if (cur.frameStyle == FilmFrameStyle.NONE) return
+        val a = cur.adjustments
+        val nextZoom = (a.frameZoom * zoomFactor).coerceIn(1f, 2.5f)
+        val nextX = (a.frameX + dx).coerceIn(-1f, 1f)
+        val nextY = (a.frameY + dy).coerceIn(-1f, 1f)
+        if (nextZoom == a.frameZoom && nextX == a.frameX && nextY == a.frameY) return
+        updateSettings { it.copy(adjustments = it.adjustments.copy(frameZoom = nextZoom, frameX = nextX, frameY = nextY)) }
+        recordManualTweakNote("框内构图(${"%+.2f".format(nextX)}, ${"%+.2f".format(nextY)})")
+    }
+
+    /** Toggle which faces are retouched in a multi-person portrait right from the AI Darkroom UI. */
+    fun toggleAiFaceRetouch(faceIndex: Int) {
+        val st = _editorState.value
+        if (st.activePhoto == null) return
+        val curSkip = st.settings.adjustments.safeSkippedFaceIndices
+        val nextSkip = if (faceIndex in curSkip) curSkip - faceIndex else curSkip + faceIndex
+        updateSettings { s ->
+            s.copy(adjustments = s.adjustments.copy(skippedFaceIndices = nextSkip))
+        }
+        recordManualTweakNote("人脸#${faceIndex + 1}${if (faceIndex in nextSkip) "保持原样" else "开启精修"}")
+    }
+
+    /** Human tweaks a single AI parameter via the Leica optical tick dial — updates canvas & debounces disk sync. */
+    fun tweakAiParam(paramKey: String, newValue: Float) {
+        if (_editorState.value.activePhoto == null) return
+        val (next, note) = com.lx3.mfilm.ai.DarkroomVersionUtils.applyParamTweak(_editorState.value.settings, paramKey, newValue)
+        updateSettings { next }
+        val sid = _chatState.value.activeSession?.id ?: return
+        val headId = _chatState.value.activeSession?.headCommitId
+        tweakPersistJob?.cancel()
+        tweakPersistJob = workScope.launch(Dispatchers.IO) {
+            kotlinx.coroutines.delay(280)
+            chatStore.updateSession(sid) { sess ->
+                val updatedCommits = sess.safeCommits.map { c ->
+                    if (c.id == headId) {
+                        val chips = c.safeDiffChips.map { ch ->
+                            if (ch.key == paramKey) ch.copy(
+                                currentValue = newValue,
+                                valueText = com.lx3.mfilm.ai.DarkroomVersionUtils.formatChipValue(paramKey, newValue)
+                            ) else ch
+                        }
+                        c.copy(settings = next, diffChips = chips)
+                    } else c
+                }
+                val updatedMsgs = sess.safeMessages.map { m ->
+                    if (m.commitId == headId) {
+                        m.copy(
+                            settingsSnapshot = next,
+                            diffChips = m.safeDiffChips.map { ch ->
+                                if (ch.key == paramKey) ch.copy(
+                                    currentValue = newValue,
+                                    valueText = com.lx3.mfilm.ai.DarkroomVersionUtils.formatChipValue(paramKey, newValue)
+                                ) else ch
+                            }
+                        )
+                    } else m
+                }
+                val notes = (sess.safeManualTweakNotes.filterNot { it.startsWith(note.substringBefore(' ')) } + note).takeLast(6)
+                sess.copy(commits = updatedCommits, messages = updatedMsgs, manualTweakNotes = notes)
+            }
+            val list = chatStore.listSessions()
+            withContext(Dispatchers.Main.immediate) {
+                _chatState.value = _chatState.value.copy(sessions = list)
+            }
+        }
+    }
+
+    /** Strip ONE single AI adjustment (when user taps × on a frosted parameter pill). */
+    fun stripAiParam(paramKey: String) {
+        if (_editorState.value.activePhoto == null) return
+        val (next, note) = com.lx3.mfilm.ai.DarkroomVersionUtils.stripParam(_editorState.value.settings, paramKey)
+        updateSettings { next }
+        val sid = _chatState.value.activeSession?.id ?: return
+        val headId = _chatState.value.activeSession?.headCommitId
+        chatStore.updateSession(sid) { sess ->
+            val updatedCommits = sess.safeCommits.map { c ->
+                if (c.id == headId) c.copy(settings = next, diffChips = c.safeDiffChips.filterNot { it.key == paramKey }) else c
+            }
+            val updatedMsgs = sess.safeMessages.map { m ->
+                if (m.commitId == headId) m.copy(settingsSnapshot = next, diffChips = m.safeDiffChips.filterNot { it.key == paramKey }) else m
+            }
+            sess.copy(
+                commits = updatedCommits,
+                messages = updatedMsgs,
+                manualTweakNotes = (sess.safeManualTweakNotes + note).takeLast(6)
+            )
+        }
+        refreshChatSessions()
+        showToast(note)
+    }
+
+    private fun recordManualTweakNote(note: String) {
+        val sid = _chatState.value.activeSession?.id ?: return
+        chatStore.updateSession(sid) { sess ->
+            sess.copy(manualTweakNotes = (sess.safeManualTweakNotes + note).takeLast(6))
+        }
+        refreshChatSessions()
+    }
+
+    private fun refreshChatSessions() {
+        _chatState.value = _chatState.value.copy(sessions = chatStore.listSessions())
+    }
+
+    /** Git-style non-destructive checkout to ANY previous version or branch (never deletes history!). */
+    fun checkoutAiCommit(commitId: String) {
+        val session = _chatState.value.activeSession ?: return
+        val commit = session.safeCommits.firstOrNull { it.id == commitId } ?: return
+        if (commit.isBatch && commit.batchAfter != null) {
+            val updates = LinkedHashMap<String, PhotoCatalogEntry>()
+            val entries = _catalogEntries.value
+            commit.batchAfter.forEach { (k, s) ->
+                val prev = entries[k] ?: PhotoCatalogEntry()
+                updates[k] = prev.copy(settings = s)
+            }
+            updateCatalogEntries(updates)
+            _editorState.value.activePhoto?.let { active ->
+                commit.batchAfter[photoCatalogKey(active)]?.let { updateSettings { it } }
+            }
+            chatStore.updateSession(session.id) { it.copy(headCommitId = commit.id) }
+        } else if (commit.settings != null) {
+            val active = _editorState.value.activePhoto
+            if (active == null) {
+                showToast("请先打开一张照片")
+                return
+            }
+            val activeKey = photoCatalogKey(active)
+            if (commit.photoKey != null && commit.photoKey != activeKey) {
+                showToast("该版本属于另一张照片，已阻止跨图套用")
+                return
+            }
+            updateSettings { commit.settings }
+            chatStore.updateSession(session.id) { sess ->
+                val heads = sess.safeHeadByPhoto.toMutableMap().apply { put(activeKey, commit.id) }
+                sess.copy(headCommitId = commit.id, headByPhoto = heads)
+            }
+        }
+        refreshChatSessions()
+        showToast("已切换到版本：${commit.label}")
+    }
+
+    /** Step back to parent commit in the version graph (1-tap rollback). */
+    fun revertAiLastCommit() {
+        val session = _chatState.value.activeSession ?: return
+        val commits = session.safeCommits
+        val activeKey = _editorState.value.activePhoto?.let(::photoCatalogKey)
+        val headId = activeKey?.let { session.safeHeadByPhoto[it] } ?: session.headCommitId
+        val head = commits.firstOrNull { it.id == headId } ?: commits.lastOrNull { activeKey == null || it.isBatch || it.photoKey == activeKey } ?: run {
+            undo(); return
+        }
+        if (head.isBatch) {
+            revertAiBatchCommit(head.id)
+            return
+        }
+        val parent = commits.firstOrNull { it.id == head.parentId && (it.photoKey == null || it.photoKey == head.photoKey) }
+            ?: commits.firstOrNull { it.isOriginal && it.photoKey == head.photoKey }
+        if (parent != null) {
+            checkoutAiCommit(parent.id)
+        } else {
+            undo()
+        }
+    }
+
+    /** Atomically revert ALL photos touched by a batch commit back to their exact prior settings! */
+    fun revertAiBatchCommit(commitId: String) {
+        val session = _chatState.value.activeSession ?: return
+        val commit = session.safeCommits.firstOrNull { it.id == commitId && it.isBatch } ?: return
+        val before = commit.batchBefore ?: emptyMap()
+        val nullKeys = commit.safeBatchNullBeforeKeys
+        val allKeys = before.keys + nullKeys
+        if (allKeys.isEmpty()) return
+        val entries = _catalogEntries.value
+        val updates = LinkedHashMap<String, PhotoCatalogEntry>(allKeys.size)
+        for (k in allKeys) {
+            val cur = entries[k] ?: PhotoCatalogEntry()
+            updates[k] = cur.copy(settings = if (k in nullKeys) null else before[k])
+        }
+        updateCatalogEntries(updates)
+        _editorState.value.activePhoto?.let { active ->
+            val ak = photoCatalogKey(active)
+            if (ak in nullKeys) {
+                updateSettings { DevelopSettings() }
+            } else {
+                before[ak]?.let { updateSettings { it } }
+            }
+        }
+        chatStore.updateSession(session.id) { s ->
+            val msgs = s.safeMessages.map { m ->
+                if (m.batchProposal?.appliedCommitId == commitId) {
+                    m.copy(batchProposal = m.batchProposal.copy(reverted = true))
+                } else m
+            }
+            s.copy(headCommitId = commit.parentId, messages = msgs)
+        }
+        refreshChatSessions()
+        showToast("已一键整组回退 ${allKeys.size} 张照片至修改前")
+    }
+
+    /** Preview one A/B/C Proofing Lightbox candidate live on the top full-bleed canvas (non-committing). */
+    fun previewAiLookProposal(proposal: com.lx3.mfilm.ai.LookProposal) {
+        if (_editorState.value.activePhoto == null) return
+        updateSettings { proposal.settings }
+    }
+
+    /** Adopt an A/B/C Proofing Lightbox candidate as an official version commit in the filmstrip. */
+    fun adoptAiLookProposal(proposal: com.lx3.mfilm.ai.LookProposal) {
+        val active = _editorState.value.activePhoto ?: return
+        val session = _chatState.value.activeSession ?: return
+        val before = _editorState.value.settings
+        updateSettings { proposal.settings }
+        workScope.launch {
+            renderJob?.join()
+            val key = photoCatalogKey(active)
+            val snapPath = _editorState.value.previewBitmap?.let { bmp ->
+                withContext(Dispatchers.IO) { chatStore.saveSnapshot("look_${System.currentTimeMillis()}", bmp) }
+            }
+            val chips = com.lx3.mfilm.ai.DarkroomVersionUtils.computeDiffChips(DevelopSettings(), proposal.settings, _filmStocks.value)
+            chatStore.addSingleCommit(session.id, key, proposal.title, proposal.settings, chips, snapPath)
+            refreshChatSessions()
+            showToast("已采纳方案 ${proposal.letter}「${proposal.title}」并保存版本")
+        }
+    }
+
+    /** Photo Clip tray: add/remove photos so AI knows the exact scope. */
+    fun toggleAiClipPhoto(photoKey: String) {
+        val sid = _chatState.value.activeSession?.id ?: return
+        chatStore.updateSession(sid) { s ->
+            val cur = s.safeClippedPhotoKeys
+            val next = if (photoKey in cur) cur - photoKey else (cur + photoKey).takeLast(60)
+            s.copy(clippedPhotoKeys = next)
+        }
+        refreshChatSessions()
+    }
+
+    fun clipAllVisiblePhotos() {
+        val sid = _chatState.value.activeSession?.id ?: return
+        val keys = filteredCameraPhotos(usbPhotos.value).map { photoCatalogKey(it) }.take(60)
+        chatStore.updateSession(sid) { it.copy(clippedPhotoKeys = keys) }
+        refreshChatSessions()
+        showToast("已夹入当前 ${keys.size} 张照片")
+    }
+
+    /** Pin or unpin a photo as the 「风格参考」 anchor inside the Photo Clip tray. */
+    fun toggleAiStyleRefPhoto(photoKey: String) {
+        val sid = _chatState.value.activeSession?.id ?: return
+        chatStore.updateSession(sid) { s ->
+            val next = if (s.styleRefPhotoKey == photoKey) null else photoKey
+            s.copy(styleRefPhotoKey = next)
+        }
+        refreshChatSessions()
+    }
+
+    /** Toggle individual photo inclusion inside a Contact Sheet Batch Plan Review card. */
+    fun toggleAiBatchProposalItem(messageId: String, photoKey: String) {
+        val sid = _chatState.value.activeSession?.id ?: return
+        chatStore.updateSession(sid) { s ->
+            val msgs = s.safeMessages.map { m ->
+                if (m.id == messageId && m.batchProposal != null && m.batchProposal.appliedCommitId == null) {
+                    val items = m.batchProposal.safeItems.map { item ->
+                        if (item.photoKey == photoKey) item.copy(included = !item.included) else item
+                    }
+                    m.copy(batchProposal = m.batchProposal.copy(items = items))
+                } else m
+            }
+            s.copy(messages = msgs)
+        }
+        refreshChatSessions()
+    }
+
+    /** Human explicitly confirms a Contact Sheet Batch Plan -> applies to checked photos & creates atomic batch Commit! */
+    fun confirmAiBatchProposal(messageId: String) {
+        val session = _chatState.value.activeSession ?: return
+        val msg = session.safeMessages.firstOrNull { it.id == messageId } ?: return
+        val plan = msg.batchProposal ?: return
+        if (plan.appliedCommitId != null && !plan.reverted) return
+        val chosen = plan.safeItems.filter { it.included }
+        if (chosen.isEmpty()) { showToast("请至少勾选 1 张照片"); return }
+        if (!inFlightBatchIds.add(messageId)) return
+
+        workScope.launch {
+            val entries = _catalogEntries.value
+            val beforeMap = LinkedHashMap<String, DevelopSettings>(chosen.size)
+            val nullBeforeKeys = LinkedHashSet<String>()
+            val afterMap = LinkedHashMap<String, DevelopSettings>(chosen.size)
+            val updates = LinkedHashMap<String, PhotoCatalogEntry>(chosen.size)
+            val rollbackEntries = LinkedHashMap<String, PhotoCatalogEntry>(chosen.size)
+            try {
+                for (item in chosen) {
+                    val prevEntry = entries[item.photoKey] ?: PhotoCatalogEntry()
+                    rollbackEntries[item.photoKey] = prevEntry
+                    if (prevEntry.settings == null) {
+                        nullBeforeKeys += item.photoKey
+                    } else {
+                        beforeMap[item.photoKey] = prevEntry.settings
+                    }
+                    afterMap[item.photoKey] = item.proposedSettings
+                    updates[item.photoKey] = prevEntry.copy(
+                        settings = item.proposedSettings,
+                        rating = plan.targetRating ?: item.rating ?: prevEntry.rating
+                    )
+                }
+                updateCatalogEntries(updates)
+
+                // Optional offline exposure/WB equalization on top of the checked group
+                val photoByKey = usbPhotos.value.associateBy { photoCatalogKey(it) }
+                val chosenCameraItems = chosen.mapNotNull { photoByKey[it.photoKey] }
+                if (plan.applyBalanceGroup && chosenCameraItems.size >= 2) {
+                    balanceGroupExposureAndWb(chosenCameraItems)
+                    chosen.forEach { it ->
+                        _catalogEntries.value[it.photoKey]?.settings?.let { s -> afterMap[it.photoKey] = s }
+                    }
+                }
+
+                // Sync active editor photo if it was inside the batch
+                _editorState.value.activePhoto?.let { active ->
+                    afterMap[photoCatalogKey(active)]?.let { updateSettings { it } }
+                }
+
+                val commit = chatStore.addBatchCommit(
+                    session.id, "${plan.title}(${chosen.size}张)", beforeMap, afterMap, nullBeforeKeys = nullBeforeKeys
+                )
+                chatStore.updateSession(session.id) { s ->
+                    val msgs = s.safeMessages.map { m ->
+                        if (m.id == messageId && m.batchProposal != null) {
+                            m.copy(batchProposal = m.batchProposal.copy(appliedCommitId = commit?.id, reverted = false))
+                        } else m
+                    }
+                    s.copy(messages = msgs)
+                }
+                refreshChatSessions()
+                showToast("已应用到已选 ${chosen.size} 张并保存整组版本（可一键回退）")
+
+                if (plan.generateCollage && chosenCameraItems.isNotEmpty()) {
+                    showToast("已应用整组调色；如需导出拍立得画报，请在对话中确认导出")
+                }
+            } catch (t: Throwable) {
+                updateCatalogEntries(rollbackEntries)
+                showToast("批量应用失败已回滚：${t.message}")
+            } finally {
+                inFlightBatchIds.remove(messageId)
+            }
+        }
+    }
+
+    /** Mandatory Human Two-Step Export Gate confirmation (AI can never call this directly). */
+    fun confirmAiExportProposal(messageId: String) {
+        val session = _chatState.value.activeSession ?: return
+        val msg = session.safeMessages.firstOrNull { it.id == messageId } ?: return
+        val proposal = msg.exportProposal ?: return
+        if (proposal.confirmed) return
+
+        val subFolder = proposal.targetFolder.substringAfter("CCD-Film/", "").trim()
+        val batchTarget: List<CameraPhotoItem>? = if (proposal.isBatch) {
+            val all = usbPhotos.value
+            val clipped = session.safeClippedPhotoKeys.toSet()
+            val target = if (clipped.isNotEmpty()) all.filter { photoCatalogKey(it) in clipped } else filteredCameraPhotos(all)
+            if (target.isEmpty()) {
+                showToast("当前没有可导出的照片")
+                return
+            }
+            if (batchExportJob?.isActive == true) {
+                showToast("已有批量导出任务正在进行")
+                return
+            }
+            target
+        } else {
+            if (_editorState.value.activePhoto == null) {
+                showToast("请先打开一张照片再确认导出")
+                return
+            }
+            null
+        }
+
+        chatStore.updateSession(session.id) { s ->
+            val msgs = s.safeMessages.map { m ->
+                if (m.id == messageId && m.exportProposal != null) {
+                    m.copy(exportProposal = m.exportProposal.copy(confirmed = true))
+                } else m
+            }
+            s.copy(messages = msgs)
+        }
+        refreshChatSessions()
+
+        if (proposal.isBatch && batchTarget != null) {
+            val desktopHandler = desktopBatchExportHandler
+            if (desktopHandler != null) {
+                desktopHandler(batchTarget, proposal.includesCollage, subFolder)
+            } else {
+                val st = _editorState.value.settings
+                exportBatchWithFilm(
+                    filmIndex = st.filmIndex,
+                    printPaper = st.printPaper,
+                    dateStampEnabled = st.dateStampEnabled,
+                    subFolder = subFolder,
+                    frameStyle = st.frameStyle,
+                    useOwnSettings = true,
+                    explicitItems = batchTarget
+                )
+                if (proposal.includesCollage) {
+                    exportPolaroidCollageFor(batchTarget, session.title, burgundyBackdrop = true)
+                }
+            }
+        } else {
+            exportCurrentPhoto()
+        }
+    }
+
+    private fun resolveClippedCameraItems(session: com.lx3.mfilm.ai.ChatProjectSession): List<CameraPhotoItem> {
+        val all = usbPhotos.value
+        val clipped = session.safeClippedPhotoKeys.toSet()
+        return if (clipped.isNotEmpty()) {
+            all.filter { photoCatalogKey(it) in clipped }.ifEmpty { filteredCameraPhotos(all) }
+        } else {
+            filteredCameraPhotos(all)
+        }
+    }
+
+    private suspend fun renderQuickSnapshotForSettings(
+        settings: DevelopSettings,
+        snapKey: String
+    ): String? {
+        val handle = previewHandle
+        if (handle == 0L) return null
+        val state = _editorState.value
+        val stock = _filmStocks.value.firstOrNull { it.index == settings.filmIndex } ?: _filmStocks.value.first()
+        return withContext(Dispatchers.Default) {
+            val mini = NativeFilmEngine.createMiniHandle(handle, 540)
+            if (mini == 0L) return@withContext null
+            try {
+                val rendered = PhotoEditor.renderSource(mini, settings.adjustments, state.face, false) { src, out ->
+                    NativeFilmEngine.render(src, settings, false, out)
+                } ?: return@withContext null
+                val finalBmp = if (settings.frameStyle != FilmFrameStyle.NONE) {
+                    val framed = FrameRenderer.applyFrame(
+                        appContext, rendered, settings.frameStyle,
+                        FrameMetadata(
+                            cameraModel = state.cameraModelLabel,
+                            exifSummary = state.exifSummary,
+                            filmCode = stock.codeLabel,
+                            filmName = stock.displayName,
+                            dateText = state.captureDateText,
+                            diyFrame = settings.diyFrame
+                        )
+                    )
+                    if (framed !== rendered) rendered.recycle()
+                    framed
+                } else rendered
+                try {
+                    chatStore.saveSnapshot(snapKey, finalBmp)
+                } finally {
+                    finalBmp.recycle()
+                }
+            } finally {
+                NativeFilmEngine.releaseHandle(mini)
+            }
+        }
+    }
+
+    fun sendChatMessage(userText: String) {
+        val trimmed = userText.trim()
+        if (trimmed.isBlank() || _chatState.value.isSending) return
+        val activeSession = _chatState.value.activeSession ?: run {
+            syncChatProjectForCurrentSource()
+            _chatState.value.activeSession
+        } ?: return
+
+        val historyBefore = activeSession.safeMessages
+        val settingsBeforeTurn = _editorState.value.settings
+        val userMsg = com.lx3.mfilm.ai.DarkroomChatMessage(
+            role = "user",
+            text = trimmed,
+            photoName = _editorState.value.activePhoto?.baseName
+        )
+        chatStore.appendMessage(activeSession.id, userMsg)
+        _chatState.value = _chatState.value.copy(
+            sessions = chatStore.listSessions(),
+            activeSessionId = activeSession.id,
+            isSending = true,
+            statusText = "正在连接 DeepSeek 暗房主理人…"
+        )
+
+        val host = object : com.lx3.mfilm.ai.DarkroomToolHost {
+            override fun getFilmStocks(): List<FilmStock> = _filmStocks.value
+            override fun getSavedRecipeNames(): List<String> = recipes.value.map { it.name }
+            override fun getCurrentSettings(): DevelopSettings = _editorState.value.settings
+            override fun getActivePhotoName(): String? = _editorState.value.activePhoto?.baseName
+
+            override fun getProjectSummary(): String {
+                val sess = chatStore.loadSession(activeSession.id) ?: activeSession
+                val st = _editorState.value
+                val total = usbPhotos.value.size
+                val clippedCount = sess.safeClippedPhotoKeys.size
+                val stock = _filmStocks.value.firstOrNull { it.index == st.settings.filmIndex }
+                val headCommit = sess.safeCommits.firstOrNull { it.id == sess.headCommitId }
+                return buildString {
+                    append("项目「${sess.title}」，列表共 $total 张照片（图片夹选中 ${if (clippedCount > 0) "$clippedCount 张" else "默认全组"}）。")
+                    if (st.activePhoto != null) {
+                        append("当前主图：${st.activePhoto.baseName}，")
+                        append("胶片=${stock?.displayName ?: st.settings.filmIndex}，")
+                        append("边框=${st.settings.frameStyle.shortLabel}，")
+                        append("曝光=${"%+.1f".format(st.settings.exposureEv)}EV，")
+                        append("色温=${"%+.0f".format(st.settings.warmth * 100)}，")
+                        append("人脸=${st.face?.allFaces()?.size ?: 0}张。")
+                    } else {
+                        append("当前尚未打开单张照片。")
+                    }
+                    if (headCommit != null) {
+                        append(" 当前版本轨位于「${headCommit.label}」（共 ${sess.safeCommits.size} 个可回退版本）。")
+                    }
+                    if (!sess.styleRefPhotoKey.isNullOrBlank()) {
+                        val refItem = usbPhotos.value.firstOrNull { photoCatalogKey(it) == sess.styleRefPhotoKey }
+                        if (refItem != null) append(" 用户固定了风格参考图：${refItem.baseName}。")
+                    }
+                    if (sess.safeManualTweakNotes.isNotEmpty()) {
+                        append(" 用户刚亲手微调过：${sess.safeManualTweakNotes.joinToString("、")}（请尊重并在此基础上继续，不要覆盖）。")
+                    }
+                    val adj = st.settings.adjustments
+                    if (adj.slim > 0.005f || adj.jawTrim > 0.005f || adj.smooth > 0.005f || adj.waist > 0.005f) {
+                        append(" 当前用户手调人像参数：瘦脸=${(adj.slim * 100).toInt()}%, 收下颌=${(adj.jawTrim * 100).toInt()}%, 磨皮=${(adj.smooth * 100).toInt()}%, 收腰=${(adj.waist * 100).toInt()}%。")
+                    }
+                }
+            }
+
+            override suspend fun inspectActivePhoto(): String {
+                val sess = chatStore.loadSession(activeSession.id) ?: activeSession
+                val st = _editorState.value
+                val active = st.activePhoto ?: return "当前未打开照片，请先让用户在相册或相机页选一张照片。"
+                val bmp = st.previewBitmap
+                val metrics = if (bmp != null) {
+                    withContext(Dispatchers.IO) {
+                        PhotoAnalyzer.analyzeBitmap(photoCatalogKey(active), active.baseName, active.lastModified, bmp, st.face)
+                    }
+                } else null
+                val stock = _filmStocks.value.firstOrNull { it.index == st.settings.filmIndex }
+                return buildString {
+                    append("文件: ${active.baseName} (${st.sourceDimensions}), 机型: ${st.cameraModelLabel.ifBlank { "未知" }}, EXIF: ${st.exifSummary}\n")
+                    if (metrics != null) {
+                        append("客观体检: avgLuma=${"%.2f".format(metrics.avgLuma)}(0黑1白), warmCast=${"%+.2f".format(metrics.colorCastWarm)}(正偏暖负偏冷), ")
+                        append("过曝=${"%.1f%%".format(metrics.overexposedRatio * 100)}, 欠曝=${"%.1f%%".format(metrics.underexposedRatio * 100)}, ")
+                        append("清晰度=${"%.0f".format(metrics.sharpness)}(模糊=${metrics.isBlurry})\n")
+                    }
+                    val faces = st.face?.allFaces().orEmpty()
+                    append("人脸检出: ${faces.size} 张 (跳过=${st.settings.adjustments.safeSkippedFaceIndices})\n")
+                    append("当前参数: film=${stock?.key}(${stock?.shortName}), paper=${st.settings.printPaper.name}, frame=${st.settings.frameStyle.name}, ")
+                    append("leak=${st.settings.safeLightLeakStyle.name}(${"%.2f".format(st.settings.lightLeakStrength)}), ")
+                    append("ev=${"%.2f".format(st.settings.exposureEv)}, warmth=${"%.2f".format(st.settings.warmth)}, tint=${"%.2f".format(st.settings.tint)}, ")
+                    append("hl=${"%.2f".format(st.settings.adjustments.highlights)}, sh=${"%.2f".format(st.settings.adjustments.shadows)}, ")
+                    append("contrast=${"%.2f".format(st.settings.adjustments.contrast)}, grain=${"%.2f".format(st.settings.grainScale)}")
+                    if (!sess.styleRefPhotoKey.isNullOrBlank()) {
+                        val refEntry = _catalogEntries.value[sess.styleRefPhotoKey]
+                        val refItem = usbPhotos.value.firstOrNull { photoCatalogKey(it) == sess.styleRefPhotoKey }
+                        val refMetrics = _aiMetricsCache[sess.styleRefPhotoKey]
+                        if (refItem != null) {
+                            append("\n用户固定的风格参考图: ${refItem.baseName}")
+                            refMetrics?.let { rm -> append(" (avgLuma=${"%.2f".format(rm.avgLuma)}, warmCast=${"%+.2f".format(rm.colorCastWarm)})") }
+                            refEntry?.settings?.let { rs ->
+                                val rsFilm = _filmStocks.value.firstOrNull { it.index == rs.filmIndex }
+                                append(" 参考参数: film=${rsFilm?.key}, warmth=${"%.2f".format(rs.warmth)}, ev=${"%.2f".format(rs.exposureEv)}")
+                            }
+                        }
+                    }
+                }
+            }
+
+            override suspend fun inspectClippedPhotos(): String {
+                val sess = chatStore.loadSession(activeSession.id) ?: activeSession
+                val target = resolveClippedCameraItems(sess).take(60)
+                if (target.isEmpty()) return "当前项目里还没有照片。"
+                val rows = withContext(Dispatchers.IO) {
+                    val yunetPath = ensureYuNetModelPath()
+                    target.mapIndexed { idx, item ->
+                        val m = scanMetricsWithFaces(item, yunetPath)
+                        if (m != null) {
+                            val tag = buildList {
+                                if (m.isOverexposed) add("过曝")
+                                if (m.isUnderexposed) add("欠曝")
+                                if (m.isBlurry) add("轻微虚焦")
+                                if (m.faceCount > 0) add("人像")
+                            }.joinToString("/").ifBlank { "正常" }
+                            "${idx + 1}. ${item.baseName} | luma=${"%.2f".format(m.avgLuma)} | over=${"%.0f%%".format(m.overexposedRatio * 100)} | warm=${"%+.2f".format(m.colorCastWarm)} | sharp=${"%.0f".format(m.sharpness)} | faces=${m.faceCount} | $tag"
+                        } else {
+                            "${idx + 1}. ${item.baseName} | 待解码"
+                        }
+                    }
+                }
+                return "共扫描 ${target.size} 张照片（只读，严禁删除）：\n" + rows.joinToString("\n")
+            }
+
+            override suspend fun applyPhotoAdjustments(args: com.google.gson.JsonObject): Pair<String, Boolean> {
+                if (_editorState.value.activePhoto == null) {
+                    val first = usbPhotos.value.firstOrNull()
+                    if (first != null) {
+                        withContext(Dispatchers.Main.immediate) { openCameraPhoto(first) }
+                        var waited = 0
+                        while (previewHandle == 0L && waited < 3000) {
+                            kotlinx.coroutines.delay(100)
+                            waited += 100
+                        }
+                    } else {
+                        return "当前还没有打开照片，请先选一张照片" to false
+                    }
+                }
+                val active = _editorState.value.activePhoto
+                if (active != null && previewHandle != 0L) {
+                    val key = photoCatalogKey(active)
+                    val curSess = chatStore.loadSession(activeSession.id)
+                    if (curSess?.safeCommits?.none { it.isOriginal && it.photoKey == key } == true) {
+                        val origSnap = renderQuickSnapshotForSettings(DevelopSettings(), "orig_${key.hashCode().toUInt().toString(16)}")
+                        chatStore.ensureOriginalCommit(activeSession.id, key, origSnap)
+                    }
+                }
+                val (patched, notes) = com.lx3.mfilm.ai.DarkroomChatAgent.patchSettingsFromJson(
+                    _editorState.value.settings, args, _filmStocks.value
+                )
+                withContext(Dispatchers.Main.immediate) {
+                    updateSettings { patched }
+                }
+                renderJob?.join()
+                val label = if (notes.isEmpty()) "保持参数不变" else notes.take(6).joinToString(" · ")
+                return label to true
+            }
+
+            override suspend fun proposeAbLooks(looks: com.google.gson.JsonArray): Pair<String, List<com.lx3.mfilm.ai.LookProposal>> {
+                if (_editorState.value.activePhoto == null) {
+                    val first = usbPhotos.value.firstOrNull()
+                    if (first != null) {
+                        withContext(Dispatchers.Main.immediate) { openCameraPhoto(first) }
+                        var waited = 0
+                        while (previewHandle == 0L && waited < 3000) {
+                            kotlinx.coroutines.delay(100)
+                            waited += 100
+                        }
+                    } else return "请先打开一张照片再试印" to emptyList()
+                }
+                val letters = listOf("A", "B", "C")
+                val out = mutableListOf<com.lx3.mfilm.ai.LookProposal>()
+                val base = DevelopSettings()
+                for (i in 0 until minOf(3, looks.size())) {
+                    val obj = runCatching { looks[i].asJsonObject }.getOrNull() ?: continue
+                    val title = obj.get("title")?.takeIf { !it.isJsonNull }?.asString?.trim().orEmpty().ifBlank { "方案 ${letters[i]}" }
+                    val subtitle = obj.get("subtitle")?.takeIf { !it.isJsonNull }?.asString?.trim().orEmpty()
+                    val (settings, notes) = com.lx3.mfilm.ai.DarkroomChatAgent.patchSettingsFromJson(base, obj, _filmStocks.value)
+                    val snap = renderQuickSnapshotForSettings(settings, "ab_${System.currentTimeMillis()}_$i")
+                    out += com.lx3.mfilm.ai.LookProposal(
+                        letter = letters[i],
+                        title = title,
+                        subtitle = subtitle.ifBlank { notes.take(2).joinToString(" · ") },
+                        settings = settings,
+                        snapshotPath = snap
+                    )
+                }
+                return "已洗出 ${out.size} 套真引擎试印方案" to out
+            }
+
+            override suspend fun proposeBatchPlan(args: com.google.gson.JsonObject): Pair<String, com.lx3.mfilm.ai.BatchPlanProposal?> {
+                val sess = chatStore.loadSession(activeSession.id) ?: activeSession
+                val target = resolveClippedCameraItems(sess).take(60)
+                if (target.isEmpty()) return "当前项目里还没有照片" to null
+                val title = args.get("title")?.takeIf { !it.isJsonNull }?.asString?.trim().orEmpty().ifBlank { "整组智能分类修" }
+                val summary = args.get("summary")?.takeIf { !it.isJsonNull }?.asString?.trim().orEmpty().ifBlank { "已按场景测光分桶，请勾选确认后应用" }
+                val balanceGroup = args.get("balanceGroup")?.takeIf { !it.isJsonNull }?.asBoolean ?: false
+                val rating = args.get("rating")?.takeIf { !it.isJsonNull }?.asInt
+                val generateCollage = args.get("generateCollage")?.takeIf { !it.isJsonNull }?.asBoolean ?: false
+                val burgundyCollage = args.get("burgundyCollage")?.takeIf { !it.isJsonNull }?.asBoolean ?: true
+                val bucketsArr = args.getAsJsonArray("buckets") ?: com.google.gson.JsonArray()
+
+                val entriesSnap = _catalogEntries.value
+                val planItems = LinkedHashMap<String, com.lx3.mfilm.ai.BatchProposalItem>()
+
+                val needsFaceScan = (0 until bucketsArr.size()).any { bi ->
+                    val r = runCatching { bucketsArr[bi].asJsonObject.get("matchRule")?.asString?.uppercase() }.getOrNull()
+                    r == "PORTRAIT" || r == "LANDSCAPE"
+                }
+                if (needsFaceScan) {
+                    withContext(Dispatchers.IO) {
+                        val yunetPath = ensureYuNetModelPath()
+                        if (yunetPath != null) {
+                            target.forEach { item ->
+                                if (photoCatalogKey(item) !in _aiFacesScannedKeys) {
+                                    scanMetricsWithFaces(item, yunetPath)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                for (bi in 0 until bucketsArr.size()) {
+                    val bObj = runCatching { bucketsArr[bi].asJsonObject }.getOrNull() ?: continue
+                    val bName = bObj.get("name")?.takeIf { !it.isJsonNull }?.asString?.trim().orEmpty().ifBlank { "分组${bi + 1}" }
+                    val rule = bObj.get("matchRule")?.takeIf { !it.isJsonNull }?.asString?.uppercase().orEmpty()
+                    val explicitNames = bObj.get("photoNames")?.takeIf { it.isJsonArray }?.asJsonArray
+                        ?.mapNotNull { runCatching { it.asString.lowercase() }.getOrNull() }?.toSet().orEmpty()
+
+                    for (item in target) {
+                        val k = photoCatalogKey(item)
+                        val m = _aiMetricsCache[k]
+                        val matched = when {
+                            explicitNames.isNotEmpty() -> item.baseName.lowercase() in explicitNames || explicitNames.any { item.baseName.lowercase().contains(it) }
+                            rule == "OVEREXPOSED" -> m?.isOverexposed == true || (m != null && m.avgLuma > 0.64)
+                            rule == "UNDEREXPOSED" -> m?.isUnderexposed == true || (m != null && m.avgLuma < 0.36)
+                            rule == "BLURRY_REVIEW" -> m?.metricsValid == true && m.isBlurry
+                            rule == "PORTRAIT" -> m != null && m.metricsValid && m.faceCount > 0
+                            rule == "LANDSCAPE" -> k in _aiFacesScannedKeys && m != null && m.metricsValid && m.faceCount == 0
+                            rule == "ALL" -> true
+                            else -> k !in planItems
+                        }
+                        if (!matched) continue
+                        val baseSettings = planItems[k]?.proposedSettings ?: entriesSnap[k]?.settings ?: _editorState.value.settings
+                        val (patched, notes) = com.lx3.mfilm.ai.DarkroomChatAgent.patchSettingsFromJson(baseSettings, bObj, _filmStocks.value)
+                        val delta = notes.take(2).joinToString(" · ").ifBlank { bName }
+                        planItems[k] = com.lx3.mfilm.ai.BatchProposalItem(
+                            photoKey = k,
+                            baseName = item.baseName,
+                            bucket = bName,
+                            deltaSummary = delta,
+                            proposedSettings = patched,
+                            rating = rating,
+                            included = rule != "BLURRY_REVIEW"
+                        )
+                    }
+                }
+                // Ensure every target photo is visible in the contact sheet review
+                for (item in target) {
+                    val k = photoCatalogKey(item)
+                    if (k !in planItems) {
+                        val baseSettings = entriesSnap[k]?.settings ?: _editorState.value.settings
+                        planItems[k] = com.lx3.mfilm.ai.BatchProposalItem(
+                            photoKey = k,
+                            baseName = item.baseName,
+                            bucket = "保持原样",
+                            deltaSummary = "未改动",
+                            proposedSettings = baseSettings,
+                            included = false
+                        )
+                    }
+                }
+                val proposal = com.lx3.mfilm.ai.BatchPlanProposal(
+                    title = title,
+                    summary = summary,
+                    items = planItems.values.toList(),
+                    applyBalanceGroup = balanceGroup,
+                    targetRating = rating,
+                    generateCollage = generateCollage,
+                    burgundyCollage = burgundyCollage
+                )
+                return "已生成「$title」（${planItems.size} 张待审）" to proposal
+            }
+
+            override suspend fun undoOrReset(action: String, targetRef: String?): String {
+                val sess = chatStore.loadSession(activeSession.id) ?: activeSession
+                return when (action.lowercase()) {
+                    "reset" -> {
+                        val active = _editorState.value.activePhoto
+                        val orig = active?.let { a -> sess.safeCommits.firstOrNull { it.isOriginal && it.photoKey == photoCatalogKey(a) } }
+                        withContext(Dispatchers.Main.immediate) {
+                            if (orig != null) checkoutAiCommit(orig.id) else resetAdjustments()
+                        }
+                        renderJob?.join()
+                        "已切回原片（所有历史版本仍完整保留）"
+                    }
+                    "revert_batch" -> {
+                        val lastBatch = sess.safeCommits.lastOrNull { it.isBatch }
+                        if (lastBatch != null) {
+                            withContext(Dispatchers.Main.immediate) { revertAiBatchCommit(lastBatch.id) }
+                            "已一键回退整组版本「${lastBatch.label}」"
+                        } else "当前没有可回退的整组批量版本"
+                    }
+                    "checkout" -> {
+                        val q = targetRef?.trim().orEmpty()
+                        val targetCommit = sess.safeCommits.lastOrNull {
+                            it.shortCode.equals(q, true) || it.label.contains(q, true) || it.id.equals(q, true)
+                        }
+                        if (targetCommit != null) {
+                            withContext(Dispatchers.Main.immediate) { checkoutAiCommit(targetCommit.id) }
+                            renderJob?.join()
+                            "已切换到版本「${targetCommit.label}」"
+                        } else "ERR: 未找到匹配「$q」的历史版本"
+                    }
+                    else -> {
+                        withContext(Dispatchers.Main.immediate) { revertAiLastCommit() }
+                        renderJob?.join()
+                        "已回退到上一版本"
+                    }
+                }
+            }
+
+            override suspend fun saveCurrentAsRecipe(name: String): String {
+                val err = saveRecipe(name)
+                return if (err == null) "已保存配方「$name」" else "ERR: $err"
+            }
+
+            override suspend fun runProjectBatchAction(action: String, rating: Int?, burgundyCollage: Boolean, styleArgs: com.google.gson.JsonObject): String {
+                val sess = chatStore.loadSession(activeSession.id) ?: activeSession
+                val target = resolveClippedCameraItems(sess)
+                if (target.isEmpty()) return "ERR: 当前项目里还没有加载照片"
+                return when (action) {
+                    "apply_style_to_group" -> {
+                        val entriesSnap = _catalogEntries.value
+                        val beforeMap = LinkedHashMap<String, DevelopSettings>(target.size)
+                        val nullBeforeKeys = LinkedHashSet<String>()
+                        val afterMap = LinkedHashMap<String, DevelopSettings>(target.size)
+                        val updates = LinkedHashMap<String, PhotoCatalogEntry>(target.size)
+                        var sampleNotes = emptyList<String>()
+                        for (item in target) {
+                            val k = photoCatalogKey(item)
+                            val prev = entriesSnap[k] ?: PhotoCatalogEntry()
+                            if (prev.settings == null) nullBeforeKeys += k else beforeMap[k] = prev.settings
+                            val base = prev.settings ?: DevelopSettings()
+                            val (patched, notes) = com.lx3.mfilm.ai.DarkroomChatAgent.patchSettingsFromJson(base, styleArgs, _filmStocks.value)
+                            if (sampleNotes.isEmpty()) sampleNotes = notes
+                            afterMap[k] = patched
+                            updates[k] = prev.copy(settings = patched)
+                        }
+                        withContext(Dispatchers.Main.immediate) {
+                            updateCatalogEntries(updates)
+                            _editorState.value.activePhoto?.let { active ->
+                                afterMap[photoCatalogKey(active)]?.let { updateSettings { it } }
+                            }
+                        }
+                        val desc = sampleNotes.take(4).joinToString(" · ").ifBlank { "统一风格" }
+                        chatStore.addBatchCommit(activeSession.id, desc, beforeMap, afterMap, nullBeforeKeys = nullBeforeKeys)
+                        "已批量修改整组 ${target.size} 张照片：$desc（已打整组版本，随时可一键回退）"
+                    }
+                    "balance_group" -> {
+                        val entriesSnap = _catalogEntries.value
+                        val beforeMap = LinkedHashMap<String, DevelopSettings>()
+                        val nullBeforeKeys = LinkedHashSet<String>()
+                        val afterMap = LinkedHashMap<String, DevelopSettings>()
+                        val msg = balanceGroupExposureAndWb(target) { updates ->
+                            for ((k, nextEntry) in updates) {
+                                val prev = entriesSnap[k]
+                                if (prev?.settings == null) nullBeforeKeys += k else beforeMap[k] = prev.settings
+                                nextEntry.settings?.let { afterMap[k] = it }
+                            }
+                            updateCatalogEntries(updates)
+                        }.getOrElse { return@runProjectBatchAction "ERR: ${it.message}" }
+                        if (afterMap.isNotEmpty()) {
+                            withContext(Dispatchers.Main.immediate) {
+                                _editorState.value.activePhoto?.let { active ->
+                                    afterMap[photoCatalogKey(active)]?.let { updateSettings { it } }
+                                }
+                            }
+                            chatStore.addBatchCommit(activeSession.id, "整组拉齐(${afterMap.size}张)", beforeMap, afterMap, nullBeforeKeys = nullBeforeKeys)
+                        }
+                        msg
+                    }
+                    "burst_dedupe" -> {
+                        val entriesSnap = _catalogEntries.value
+                        val report = withContext(Dispatchers.IO) {
+                            val metrics = LinkedHashMap<String, PhotoMetrics>()
+                            for (item in target) {
+                                val key = photoCatalogKey(item)
+                                val m = _aiMetricsCache[key] ?: run {
+                                    val bmp = thumbCache.get(item.id) ?: runCatching { usbManager.loadThumbnail(item) }.getOrNull() ?: return@run null
+                                    PhotoAnalyzer.analyzeBitmap(key, item.baseName, item.lastModified, bmp).also { _aiMetricsCache[key] = it }
+                                }
+                                if (m != null) metrics[key] = m
+                            }
+                            val picked = BurstPicker.pickBest(target, metrics, entriesSnap, markDuplicatesExcluded = false)
+                            if (picked.groups.isEmpty()) "未检测到明显连拍重复组"
+                            else {
+                                val summary = picked.groups.joinToString("；") { g ->
+                                    "最佳 ${g.best.baseName}，可人工复查重复: ${g.duplicates.joinToString(",") { it.baseName }}"
+                                }
+                                "检测到 ${picked.groups.size} 组连拍（未自动标待删，请人工复查）：$summary"
+                            }
+                        }
+                        report
+                    }
+                    "rate_filtered" -> {
+                        val r = (rating ?: 4).coerceIn(1, 4)
+                        withContext(Dispatchers.Main.immediate) { setPhotosRating(target, r) }
+                        "已为当前组 ${target.size} 张照片标 ★$r（可随时清零恢复）"
+                    }
+                    "polaroid_collage" -> {
+                        "ERR: 为防止未经确认写盘导出，请改用 prepare_export(isBatch=true, includesCollage=true) 弹出二次确认单"
+                    }
+                    "contact_sheet" -> {
+                        "ERR: 为防止未经确认写盘导出，请改用 prepare_export(isBatch=true) 弹出导出确认单"
+                    }
+                    else -> "ERR: 未知批量动作 $action"
+                }
+            }
+
+            override suspend fun buildExportProposal(isBatch: Boolean, includesCollage: Boolean, targetFolder: String?): com.lx3.mfilm.ai.ExportProposal {
+                val sess = chatStore.loadSession(activeSession.id) ?: activeSession
+                val target = resolveClippedCameraItems(sess)
+                val blurryN = target.count { _aiMetricsCache[photoCatalogKey(it)]?.isBlurry == true }
+                val head = sess.safeCommits.firstOrNull { it.id == sess.headCommitId }
+                val st = _editorState.value.settings
+                val filmName = _filmStocks.value.firstOrNull { it.index == st.filmIndex }?.shortName ?: "胶片"
+                val folder = if (!targetFolder.isNullOrBlank()) "Pictures/CCD-Film/${targetFolder.trim()}" else "Pictures/CCD-Film"
+                val fmt = if (_preferences.value.exportFormat.name.contains("PNG", true)) "无损 PNG · 完整 EXIF" else "原分辨率 JPEG ${_preferences.value.jpegQuality}% · 完整 EXIF"
+                return com.lx3.mfilm.ai.ExportProposal(
+                    isBatch = isBatch,
+                    photoCount = if (isBatch) target.size else 1,
+                    versionLabel = head?.label ?: filmName,
+                    formatSummary = fmt,
+                    targetFolder = folder,
+                    includesCollage = includesCollage,
+                    blurryReviewCount = blurryN
+                )
+            }
+        }
+
+        chatJob?.cancel()
+        chatJob = workScope.launch {
+            val res = com.lx3.mfilm.ai.DarkroomChatAgent.runAgentTurn(
+                config = _aiConfig.value,
+                history = historyBefore,
+                userPrompt = trimmed,
+                host = host,
+                onStatus = { st ->
+                    _chatState.value = _chatState.value.copy(statusText = st)
+                }
+            )
+            val assistantMsg = res.fold(
+                onSuccess = { turn ->
+                    val msgId = java.util.UUID.randomUUID().toString()
+                    var snapPath: String? = null
+                    var createdCommitId: String? = null
+                    var diffChips = emptyList<com.lx3.mfilm.ai.ParamDiffChip>()
+
+                    if (turn.photoWasModified && turn.finalSettings != null) {
+                        renderJob?.join()
+                        snapPath = _editorState.value.previewBitmap?.let { bmp ->
+                            withContext(Dispatchers.IO) { chatStore.saveSnapshot(msgId, bmp) }
+                        }
+                        diffChips = com.lx3.mfilm.ai.DarkroomVersionUtils.computeDiffChips(
+                            settingsBeforeTurn, turn.finalSettings, _filmStocks.value
+                        )
+                        val active = _editorState.value.activePhoto
+                        if (active != null && turn.toolLogs.any { it.toolName == "adjust_photo" }) {
+                            val stock = _filmStocks.value.firstOrNull { it.index == turn.finalSettings.filmIndex }
+                            val label = turn.commitLabel?.takeIf { it.isNotBlank() } ?: stock?.shortName ?: "调色"
+                            val node = chatStore.addSingleCommit(
+                                sessionId = activeSession.id,
+                                photoKey = photoCatalogKey(active),
+                                label = label,
+                                settings = turn.finalSettings,
+                                diffChips = diffChips,
+                                snapshotPath = snapPath
+                            )
+                            createdCommitId = node?.id
+                        }
+                    }
+
+                    com.lx3.mfilm.ai.DarkroomChatMessage(
+                        id = msgId,
+                        role = "assistant",
+                        text = turn.replyText,
+                        toolLogs = turn.toolLogs,
+                        snapshotPath = snapPath,
+                        settingsSnapshot = turn.finalSettings,
+                        photoName = turn.photoName,
+                        exportReady = turn.exportRequested,
+                        commitId = createdCommitId,
+                        diffChips = diffChips,
+                        lookProposals = turn.lookProposals,
+                        batchProposal = turn.batchProposal,
+                        exportProposal = turn.exportProposal,
+                        portraitControlsOpen = turn.portraitControlsOpen
+                    )
+                },
+                onFailure = { err ->
+                    com.lx3.mfilm.ai.DarkroomChatMessage(
+                        role = "assistant",
+                        text = "本次请求未能完成：`${err.message ?: "网络或接口异常"}`\n\n请检查右上角 DeepSeek API Key、Base URL 与网络连通性后重试。"
+                    )
+                }
+            )
+            chatStore.appendMessage(activeSession.id, assistantMsg)
+            _chatState.value = _chatState.value.copy(
+                sessions = chatStore.listSessions(),
+                activeSessionId = activeSession.id,
+                isSending = false,
+                statusText = null
+            )
+        }
+    }
 
     fun updateAiConfig(transform: (AiConfig) -> AiConfig) {
         val next = transform(_aiConfig.value)
@@ -149,7 +1271,7 @@ class MainViewModel @JvmOverloads constructor(application: Application, autoConn
     }
 
     suspend fun testAiConnection(config: AiConfig = _aiConfig.value): Result<String> =
-        AiDarkroomClient.testConnection(config)
+        com.lx3.mfilm.ai.DarkroomChatAgent.testConnectionSdk(config)
 
     /** Run DeepSeek multimodal optimization on the currently open photo & render real mini previews for every plan. */
     suspend fun runAiOptimizeActive(userHint: String = ""): Result<Pair<AiOptimizeResult, List<Bitmap?>>> = runCatching {
@@ -453,6 +1575,121 @@ class MainViewModel @JvmOverloads constructor(application: Application, autoConn
         val dupCount = picked.groups.sumOf { it.duplicates.size }
         "已识别 ${picked.groups.size} 组连拍：最佳 ${picked.groups.size} 张标 ★4，${dupCount} 张重复已移入待删"
     }
+
+    /** Export an editorial Polaroid 2x2 / 3x3 collage board (cotton paper or deep burgundy linen). */
+    fun exportPolaroidCollageFor(
+        items: List<CameraPhotoItem>,
+        title: String = "CCD-FILM JOURNAL",
+        burgundyBackdrop: Boolean = false,
+        entriesOverride: Map<String, PhotoCatalogEntry>? = null
+    ) {
+        if (items.isEmpty()) { showToast("当前没有可拼图的照片"); return }
+        val target = items.take(9)
+        val entriesSnap = entriesOverride ?: _catalogEntries.value
+        val fallbackSettings = _editorState.value.settings
+        val stocks = _filmStocks.value
+        workScope.launch {
+            _batchProgress.value = "正在排版拍立得拼图 (${target.size} 张)…"
+            val res = withContext(Dispatchers.IO) {
+                NativeFilmEngine.ensureInitialized(appContext)
+                val sheetItems = mutableListOf<ContactSheetItem>()
+                val toRecycle = mutableListOf<Bitmap>()
+                try {
+                    for (item in target) {
+                        val bmp = thumbCache.get(item.id) ?: runCatching { usbManager.loadThumbnail(item) }.getOrNull() ?: continue
+                        val e = entriesSnap[photoCatalogKey(item)]
+                        val s = e?.settings ?: fallbackSettings
+                        val stock = stocks.firstOrNull { it.index == s.filmIndex } ?: stocks.first()
+                        val graded = runCatching {
+                            val h = NativeFilmEngine.loadBitmapToHandle(bmp)
+                            if (h == 0L) bmp else try {
+                                val out = Bitmap.createBitmap(bmp.width, bmp.height, argbConfig)
+                                if (NativeFilmEngine.render(h, s, false, out)) {
+                                    toRecycle.add(out); out
+                                } else { out.recycle(); bmp }
+                            } finally { NativeFilmEngine.releaseHandle(h) }
+                        }.getOrDefault(bmp)
+                        sheetItems.add(ContactSheetItem(graded, stock.shortName, e?.rating ?: 0))
+                    }
+                    DarkroomPrintLab.exportPolaroidCollage(appContext, sheetItems, title, burgundyBackdrop)
+                } catch (t: Throwable) {
+                    Result.failure(t)
+                } finally {
+                    toRecycle.forEach { it.recycle() }
+                }
+            }
+            _batchProgress.value = null
+            res.onSuccess { uri ->
+                _lastExportedUri.value = uri
+                showToast("已导出拍立得拼图画报 (${target.size} 张)")
+            }.onFailure { showToast("拍立得拼图失败：${it.message}") }
+        }
+    }
+
+    /** Zero-API-key offline film recommendation for the currently open photo. */
+    suspend fun recommendLocalFilmsForActive(): Result<List<PhotoAnalyzer.LocalFilmRecommendation>> = runCatching {
+        val state = _editorState.value
+        val active = checkNotNull(state.activePhoto) { "请先打开一张照片" }
+        val bmp = checkNotNull(state.previewBitmap) { "画面尚未就绪" }
+        val recs = withContext(Dispatchers.IO) {
+            val m = PhotoAnalyzer.analyzeBitmap(photoCatalogKey(active), active.baseName, active.lastModified, bmp, state.face)
+            PhotoAnalyzer.recommendFilmsLocal(m, state.face != null, _filmStocks.value)
+        }
+        recs
+    }
+
+    /** Zero-API-key offline exposure & white-balance equalizer across a group of photos. */
+    suspend fun balanceGroupExposureAndWb(
+        items: List<CameraPhotoItem>,
+        existingEntries: Map<String, PhotoCatalogEntry> = _catalogEntries.value,
+        fallbackSettings: DevelopSettings = _editorState.value.settings,
+        onCommit: ((Map<String, PhotoCatalogEntry>) -> Unit)? = null
+    ): Result<String> = runCatching {
+        require(items.size >= 2) { "至少需要 2 张照片才能拉齐整组影调" }
+        val metrics = withContext(Dispatchers.IO) {
+            val out = LinkedHashMap<String, PhotoMetrics>()
+            for (item in items) {
+                val key = photoCatalogKey(item)
+                val cached = _aiMetricsCache[key]
+                if (cached != null) { out[key] = cached; continue }
+                val bmp = thumbCache.get(item.id) ?: runCatching { usbManager.loadThumbnail(item) }.getOrNull() ?: continue
+                val m = PhotoAnalyzer.analyzeBitmap(key, item.baseName, item.lastModified, bmp)
+                _aiMetricsCache[key] = m
+                out[key] = m
+            }
+            out
+        }
+        val updates = PhotoAnalyzer.balanceGroupExposureAndWb(items, metrics, existingEntries, fallbackSettings)
+        check(updates.isNotEmpty()) { "未能分析到可拉齐的照片" }
+        if (onCommit != null) onCommit(updates) else updateCatalogEntries(updates)
+        "已离线自动拉齐 ${updates.size} 张照片的曝光与色温基准"
+    }
+
+    /** Push selected/starred photos + ratings + DevelopSettings to Desktop Studio over local Wi-Fi. */
+    suspend fun pushPhotosViaLanRelay(
+        items: List<CameraPhotoItem>,
+        urlOrHost: String,
+        pin: String,
+        onProgress: (Int, Int, String) -> Unit = { _, _, _ -> }
+    ): Result<String> = runCatching {
+        require(items.isNotEmpty()) { "请先选择要传给电脑的照片" }
+        val ep = com.lx3.mfilm.settings.LanRelayClient.parseEndpoint(urlOrHost, pin)
+            ?: error("请填写有效的电脑地址（如 192.168.1.5:19532）和 6 位 PIN 码")
+        com.lx3.mfilm.settings.LanRelayClient.ping(ep).getOrThrow()
+        val entriesSnap = _catalogEntries.value
+        val preferRaw = _preferences.value.preferRaw
+        var ok = 0
+        for ((idx, item) in items.withIndex()) {
+            onProgress(idx + 1, items.size, item.baseName)
+            val e = entriesSnap[photoCatalogKey(item)]
+            val pair = withContext(Dispatchers.IO) { usbManager.materializePhotoFile(item, preferRaw) } ?: continue
+            val sent = com.lx3.mfilm.settings.LanRelayClient.uploadPhoto(
+                ep, pair.first, e?.rating ?: 0, e?.group.orEmpty(), e?.settings
+            )
+            if (sent.isSuccess) ok++
+        }
+        "局域网直传完成：成功 $ok/${items.size} 张（含星标与胶片配方）"
+    }
     private val _triageFilter = MutableStateFlow(TriageFilter.ALL)
     val triageFilter: StateFlow<TriageFilter> = _triageFilter.asStateFlow()
     private val _copiedSettings = MutableStateFlow<DevelopSettings?>(null)
@@ -487,6 +1724,7 @@ class MainViewModel @JvmOverloads constructor(application: Application, autoConn
         }
         _catalogEntries.value = next
         catalogStore.putAll(updates)
+        onCatalogChangedByAi?.invoke(updates)
     }
 
     private fun persistActivePhotoSettings() {
@@ -1188,33 +2426,52 @@ class MainViewModel @JvmOverloads constructor(application: Application, autoConn
             val loaded = withContext(Dispatchers.IO) {
                 NativeFilmEngine.ensureInitialized(appContext)
                 val name = appContext.displayName(uri) ?: "VIDEO_${System.currentTimeMillis() % 10000}.mp4"
-                val file = appContext.localFile(uri, name) ?: return@withContext null
-                val info = VideoProcessor.probe(appContext, file) ?: return@withContext null
-                val frame = VideoProcessor.extractPreviewFrame(appContext, file, 0L, 640)
-                Triple(name.substringBeforeLast('.'), info, frame)
+                val rawFile = appContext.localFile(uri, name) ?: return@withContext null
+                // Auto-demux Android/phone Live Photo (Motion Photo JPEG) into playable MP4 + cover timestamp!
+                var isLive = false
+                var coverMs = 0L
+                val videoFile = if (com.lx3.mfilm.model.MotionPhotoCodec.isMotionPhoto(rawFile)) {
+                    val tmpMp4 = File(appContext.cacheDir, "demux_live_${System.currentTimeMillis()}.mp4")
+                    val extracted = com.lx3.mfilm.model.MotionPhotoCodec.extractMotionPhoto(rawFile, tmpMp4)
+                    if (extracted != null) {
+                        isLive = true
+                        coverMs = (extracted.presentationTimestampUs / 1000L).coerceAtLeast(0L)
+                        extracted.videoFile
+                    } else rawFile
+                } else rawFile
+                val info = VideoProcessor.probe(appContext, videoFile) ?: return@withContext null
+                val initPos = coverMs.coerceIn(0L, info.durationMs)
+                val frame = VideoProcessor.extractPreviewFrame(appContext, videoFile, initPos, 640)
+                listOf(name.substringBeforeLast('.'), info, frame, isLive, initPos)
             }
             if (loaded != null) {
-                val (name, info, frame) = loaded
+                val name = loaded[0] as String
+                val info = loaded[1] as VideoInfo
+                val frame = loaded[2] as Bitmap?
+                val isLive = loaded[3] as Boolean
+                val initPos = loaded[4] as Long
                 activeVideoInfo = info
-                videoPreviewSourceBmp?.recycle()
                 videoPreviewSourceBmp = frame
                 _videoStudio.value = _videoStudio.value.copy(
                     sourcePath = info.file.absolutePath,
                     sourceName = name,
+                    isFromLivePhoto = isLive,
                     width = info.width,
                     height = info.height,
                     durationMs = info.durationMs,
                     fps = info.fps,
-                    positionMs = 0L,
+                    positionMs = initPos,
                     trimStartMs = 0L,
                     trimEndMs = info.durationMs,
+                    coverMs = initPos,
                     isLoading = false,
                     isPlaying = false
                 )
+                if (isLive) showToast("已识别手机实况照片，可调色加边框后重新导出实况")
                 renderVideoPreviewFrame()
             } else {
                 _videoStudio.value = _videoStudio.value.copy(isLoading = false)
-                showToast("无法读取所选视频文件")
+                showToast("无法读取所选视频或实况图（普通静态 JPG 请从相机页导入）")
             }
         }
     }
@@ -1228,7 +2485,6 @@ class MainViewModel @JvmOverloads constructor(application: Application, autoConn
             kotlinx.coroutines.delay(40)
             val frame = VideoProcessor.extractPreviewFrame(appContext, info.file, clamped, 640) ?: return@launch
             withContext(Dispatchers.Main.immediate) {
-                videoPreviewSourceBmp?.recycle()
                 videoPreviewSourceBmp = frame
                 renderVideoPreviewFrame()
             }
@@ -1252,7 +2508,6 @@ class MainViewModel @JvmOverloads constructor(application: Application, autoConn
                     val frame = VideoProcessor.extractPreviewFrame(appContext, info.file, pos, 540)
                     if (frame != null) {
                         withContext(Dispatchers.Main.immediate) {
-                            videoPreviewSourceBmp?.recycle()
                             videoPreviewSourceBmp = frame
                             _videoStudio.value = _videoStudio.value.copy(positionMs = pos)
                             renderVideoPreviewFrame()
@@ -1302,9 +2557,16 @@ class MainViewModel @JvmOverloads constructor(application: Application, autoConn
         _videoStudio.value = cur.copy(trimEndMs = ms.coerceIn((cur.trimStartMs + 200L).coerceAtMost(cur.durationMs), cur.durationMs))
     }
 
+    fun setVideoCoverMs(ms: Long) {
+        val cur = _videoStudio.value
+        _videoStudio.value = cur.copy(coverMs = ms.coerceIn(0L, cur.durationMs))
+        showToast("已将当前帧设为实况封面")
+    }
+
     private fun renderVideoPreviewFrame() {
         val src = videoPreviewSourceBmp ?: return
         val vs = _videoStudio.value
+        val stock = _filmStocks.value.firstOrNull { it.index == vs.settings.filmIndex } ?: _filmStocks.value.first()
         videoRenderJob?.cancel()
         videoRenderJob = workScope.launch(Dispatchers.Default) {
             val h = NativeFilmEngine.loadBitmapToHandle(src)
@@ -1312,14 +2574,76 @@ class MainViewModel @JvmOverloads constructor(application: Application, autoConn
             try {
                 val out = Bitmap.createBitmap(src.width, src.height, argbConfig)
                 if (NativeFilmEngine.render(h, vs.settings, vs.isComparingOriginal, out)) {
+                    val dateText = java.text.SimpleDateFormat("''yy MM dd", java.util.Locale.US).format(java.util.Date())
+                    if (vs.settings.dateStampEnabled && !vs.isComparingOriginal) {
+                        ExifExporter.drawDateStamp(out, dateText)
+                    }
+                    val finalBmp = if (vs.settings.frameStyle != FilmFrameStyle.NONE && !vs.isComparingOriginal) {
+                        val framed = FrameRenderer.applyFrame(
+                            appContext, out, vs.settings.frameStyle,
+                            FrameMetadata(
+                                cameraModel = "CCD-Film Live",
+                                filmCode = stock.codeLabel,
+                                filmName = stock.displayName,
+                                dateText = dateText,
+                                showWatermark = true,
+                                cropOffsetX = vs.settings.adjustments.frameX,
+                                cropOffsetY = vs.settings.adjustments.frameY,
+                                cropZoom = vs.settings.adjustments.frameZoom,
+                                diyFrame = vs.settings.diyFrame
+                            )
+                        )
+                        if (framed !== out) out.recycle()
+                        framed
+                    } else out
                     withContext(Dispatchers.Main.immediate) {
-                        _videoStudio.value = _videoStudio.value.copy(previewBitmap = out)
+                        _videoStudio.value = _videoStudio.value.copy(previewBitmap = finalBmp)
                     }
                 } else {
                     out.recycle()
                 }
             } finally {
                 NativeFilmEngine.releaseHandle(h)
+            }
+        }
+    }
+
+    fun exportLivePhoto() {
+        val info = activeVideoInfo ?: return
+        if (_videoStudio.value.exportProgress != null) return
+        videoPlayJob?.cancel()
+        val vs = _videoStudio.value
+        val stock = _filmStocks.value.firstOrNull { it.index == vs.settings.filmIndex } ?: _filmStocks.value.first()
+        _videoStudio.value = vs.copy(isPlaying = false, exportProgress = 0.01f, exportStatus = "准备生成实况照片…")
+        videoExportJob?.cancel()
+        videoExportJob = workScope.launch {
+            val res = try {
+                VideoProcessor.exportLivePhoto(
+                    context = appContext,
+                    info = info,
+                    settings = vs.settings,
+                    stockName = stock.displayName,
+                    stockCode = stock.codeLabel,
+                    trimStartMs = vs.trimStartMs,
+                    trimEndMs = vs.trimEndMs,
+                    coverMs = vs.coverMs,
+                    muteAudio = vs.muteAudio,
+                    cinema24fps = vs.cinema24fps,
+                    onProgress = { p, msg ->
+                        _videoStudio.value = _videoStudio.value.copy(exportProgress = p, exportStatus = msg)
+                    }
+                )
+            } catch (_: kotlinx.coroutines.CancellationException) {
+                _videoStudio.value = _videoStudio.value.copy(exportProgress = null, exportStatus = null)
+                showToast("已取消实况导出")
+                return@launch
+            }
+            _videoStudio.value = _videoStudio.value.copy(exportProgress = null, exportStatus = null)
+            res.onSuccess { uri ->
+                _lastExportedUri.value = uri
+                showToast("实况照片 (MVIMG) 已保存，相册与小红书可直接识别播放")
+            }.onFailure { e ->
+                showToast("实况导出失败：${e.message}")
             }
         }
     }
@@ -2149,11 +3473,12 @@ class MainViewModel @JvmOverloads constructor(application: Application, autoConn
         subFolder: String = "",
         frameStyle: FilmFrameStyle = FilmFrameStyle.NONE,
         useOwnSettings: Boolean = false,
-        groupByStarFolder: Boolean = false
+        groupByStarFolder: Boolean = false,
+        explicitItems: List<CameraPhotoItem>? = null
     ) {
         val ids = _batchSelectedIds.value
         val allPhotos = usbPhotos.value
-        val items = if (ids.isNotEmpty()) allPhotos.filter { it.id in ids } else filteredCameraPhotos(allPhotos)
+        val items = explicitItems ?: if (ids.isNotEmpty()) allPhotos.filter { it.id in ids } else filteredCameraPhotos(allPhotos)
         if (items.isEmpty()) return
 
         val recipe=batchRecipe

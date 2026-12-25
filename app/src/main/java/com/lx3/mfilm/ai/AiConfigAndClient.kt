@@ -15,14 +15,11 @@ import com.lx3.mfilm.platform.Context
 import com.lx3.mfilm.settings.FilmRecipe
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.io.BufferedReader
-import java.net.HttpURLConnection
-import java.net.URI
 import java.util.Base64
 
 data class AiConfig(
     val baseUrl: String = "https://api.deepseek.com",
-    val model: String = "deepseek-flash",
+    val model: String = DarkroomChatAgent.DEFAULT_DEEPSEEK_MODEL,
     val apiKey: String = ""
 ) {
     val isConfigured: Boolean get() = apiKey.isNotBlank() && baseUrl.isNotBlank() && model.isNotBlank()
@@ -34,16 +31,27 @@ data class AiConfig(
 
 class AiConfigStore(context: Context) {
     private val prefs = context.getSharedPreferences("ai_settings_v1", Context.MODE_PRIVATE)
-    fun load(): AiConfig = AiConfig(
-        baseUrl = prefs.getString("base_url", "https://api.deepseek.com").orEmpty().ifBlank { "https://api.deepseek.com" },
-        model = prefs.getString("model", "deepseek-flash").orEmpty().ifBlank { "deepseek-flash" },
-        apiKey = prefs.getString("api_key", "").orEmpty()
-    )
+    fun load(): AiConfig {
+        val baseUrl = prefs.getString("base_url", "https://api.deepseek.com").orEmpty().ifBlank { "https://api.deepseek.com" }
+        val model = prefs.getString("model", DarkroomChatAgent.DEFAULT_DEEPSEEK_MODEL).orEmpty().ifBlank { DarkroomChatAgent.DEFAULT_DEEPSEEK_MODEL }
+        val storedKey = prefs.getString("api_key", "").orEmpty()
+        val key = com.lx3.mfilm.platform.unprotectSecret(storedKey)
+        // One-time transparent upgrade: encrypt legacy plaintext keys via platform Keystore
+        if (storedKey.isNotEmpty() && !storedKey.startsWith("ENCv1:") && key.isNotEmpty()) {
+            val encrypted = com.lx3.mfilm.platform.protectSecret(key)
+            if (encrypted.startsWith("ENCv1:")) {
+                prefs.edit().putString("api_key", encrypted).apply()
+            }
+        }
+        return AiConfig(baseUrl = baseUrl, model = model, apiKey = key)
+    }
     fun save(config: AiConfig) {
+        val trimmedKey = config.apiKey.trim()
+        val storedKey = if (trimmedKey.isEmpty()) "" else com.lx3.mfilm.platform.protectSecret(trimmedKey)
         prefs.edit()
             .putString("base_url", config.baseUrl.trim())
             .putString("model", config.model.trim())
-            .putString("api_key", config.apiKey.trim())
+            .putString("api_key", storedKey)
             .apply()
     }
 }
@@ -80,29 +88,10 @@ data class AiBatchPlan(
 )
 
 /**
- * Lightweight OpenAI-compatible client (defaults to DeepSeek `deepseek-flash` multimodal API).
- * Zero external SDK bloat — uses standard HttpURLConnection + Gson on both Android and Desktop.
+ * Structured AI Darkroom helper backed by the shared [DarkroomChatAgent] `openai-kotlin` SDK client
+ * (zero hand-rolled HTTP/SSE layer; HTTPS enforced for non-loopback endpoints).
  */
 object AiDarkroomClient {
-    private val gson = Gson()
-
-    suspend fun testConnection(config: AiConfig): Result<String> = withContext(Dispatchers.IO) {
-        runCatching {
-            require(config.isConfigured) { "请先填写 API Key、Base URL 和模型名" }
-            val body = JsonObject().apply {
-                addProperty("model", config.model.trim())
-                addProperty("max_tokens", 32)
-                add("messages", JsonArray().apply {
-                    add(JsonObject().apply {
-                        addProperty("role", "user")
-                        addProperty("content", "Reply strictly with: OK")
-                    })
-                })
-            }
-            val text = postChat(config, body, timeoutMs = 20_000)
-            "连接成功（${config.model}）：${text.take(40)}"
-        }
-    }
 
     suspend fun suggestOptimizations(
         config: AiConfig,
@@ -180,33 +169,13 @@ object AiDarkroomClient {
             """.trimIndent()
 
             val b64 = Base64.getEncoder().encodeToString(previewJpeg)
-            val body = JsonObject().apply {
-                addProperty("model", config.model.trim())
-                addProperty("temperature", 0.55)
-                add("messages", JsonArray().apply {
-                    add(JsonObject().apply {
-                        addProperty("role", "system")
-                        addProperty("content", systemPrompt)
-                    })
-                    add(JsonObject().apply {
-                        addProperty("role", "user")
-                        add("content", JsonArray().apply {
-                            add(JsonObject().apply {
-                                addProperty("type", "image_url")
-                                add("image_url", JsonObject().apply {
-                                    addProperty("url", "data:image/jpeg;base64,$b64")
-                                })
-                            })
-                            add(JsonObject().apply {
-                                addProperty("type", "text")
-                                addProperty("text", userText)
-                            })
-                        })
-                    })
-                })
-            }
-
-            val raw = postChat(config, body, timeoutMs = 45_000)
+            val raw = DarkroomChatAgent.completeText(
+                config = config,
+                systemPrompt = systemPrompt,
+                userText = userText,
+                imageDataUrl = "data:image/jpeg;base64,$b64",
+                temperature = 0.55
+            )
             parseOptimizeResult(raw, currentSettings, filmStocks)
         }
     }
@@ -268,16 +237,12 @@ object AiDarkroomClient {
 请只返回 JSON。
             """.trimIndent()
 
-            val body = JsonObject().apply {
-                addProperty("model", config.model.trim())
-                addProperty("temperature", 0.15)
-                add("messages", JsonArray().apply {
-                    add(JsonObject().apply { addProperty("role", "system"); addProperty("content", systemPrompt) })
-                    add(JsonObject().apply { addProperty("role", "user"); addProperty("content", userText) })
-                })
-            }
-
-            val raw = postChat(config, body, timeoutMs = 30_000)
+            val raw = DarkroomChatAgent.completeText(
+                config = config,
+                systemPrompt = systemPrompt,
+                userText = userText,
+                temperature = 0.15
+            )
             parseBatchPlan(raw)
         }
     }
@@ -378,39 +343,11 @@ object AiDarkroomClient {
         return JsonParser.parseString(cleaned.substring(s, e + 1)).asJsonObject
     }
 
-    private fun postChat(config: AiConfig, body: JsonObject, timeoutMs: Int): String {
-        val conn = (URI.create(config.endpoint()).toURL().openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            connectTimeout = 15_000
-            readTimeout = timeoutMs
-            doOutput = true
-            setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-            setRequestProperty("Authorization", "Bearer ${config.apiKey.trim()}")
-        }
-        try {
-            val bytes = gson.toJson(body).toByteArray(Charsets.UTF_8)
-            conn.outputStream.use { it.write(bytes) }
-            val code = conn.responseCode
-            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val respText = stream?.bufferedReader(Charsets.UTF_8)?.use(BufferedReader::readText).orEmpty()
-            if (code !in 200..299) {
-                throw IllegalStateException("API 请求失败 (HTTP $code)：${respText.take(180)}")
-            }
-            val root = JsonParser.parseString(respText).asJsonObject
-            val choices = root.getAsJsonArray("choices")
-            require(choices != null && choices.size() > 0) { "API 返回空结果" }
-            val msg = choices[0].asJsonObject.getAsJsonObject("message")
-            return msg?.get("content")?.takeIf { !it.isJsonNull }?.asString.orEmpty()
-        } finally {
-            conn.disconnect()
-        }
-    }
-
     private fun JsonObject.str(k: String): String =
         if (has(k) && !get(k).isJsonNull) runCatching { get(k).asString }.getOrDefault("") else ""
     private fun JsonObject.strOrNull(k: String): String? = str(k).trim().takeIf { it.isNotEmpty() && !it.equals("null", true) }
     private fun JsonObject.flt(k: String, d: Float): Float =
-        if (has(k) && !get(k).isJsonNull) runCatching { get(k).asFloat }.getOrDefault(d) else d
+        if (has(k) && !get(k).isJsonNull) runCatching { get(k).asFloat }.getOrNull()?.takeIf { it.isFinite() } ?: d else d
     private fun JsonObject.intOrNull(k: String): Int? =
         if (has(k) && !get(k).isJsonNull) runCatching { get(k).asInt }.getOrNull() else null
     private fun JsonObject.bool(k: String, d: Boolean): Boolean =

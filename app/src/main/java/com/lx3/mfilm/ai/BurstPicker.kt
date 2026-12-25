@@ -43,10 +43,11 @@ object BurstPicker {
             val prevM = prev?.let { metricsByKey[photoCatalogKey(it)] }
 
             val timeClose = prev != null &&
-                (item.lastModified == 0L || prev.lastModified == 0L ||
-                    kotlin.math.abs(item.lastModified - prev.lastModified) <= maxGapSeconds * 1000L)
+                item.lastModified > 0L && prev.lastModified > 0L &&
+                kotlin.math.abs(item.lastModified - prev.lastModified) <= maxGapSeconds * 1000L
             val visuallySimilar = m != null && prevM != null &&
-                m.aHash != 0L && prevM.aHash != 0L &&
+                m.metricsValid && prevM.metricsValid &&
+                m.aHash != 0L && m.aHash != -1L && prevM.aHash != 0L && prevM.aHash != -1L &&
                 hammingDistance(m.aHash, prevM.aHash) <= maxHamming
 
             if (curCluster != null && timeClose && visuallySimilar) {

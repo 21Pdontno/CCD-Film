@@ -100,11 +100,23 @@ object FrameRenderer {
         g.drawImage(awt,mat+black,mat+black,outW-mat-black,outH-mat-black,cr[0],cr[1],cr[0]+cr[2],cr[1]+cr[3],null)
         g.dispose(); return Bitmap.from(out)
     }
-    private fun renderDiy(src:Bitmap,meta:FrameMetadata):Bitmap {
+    /** Rejects UNC paths and any path outside the app-managed `diy_frames/` directory. */
+    fun safeCustomPngFile(context: Context, path: String?): File? {
+        val trimmed = path?.trim().orEmpty()
+        if (trimmed.isBlank()) return null
+        if (trimmed.startsWith("\\\\") || trimmed.startsWith("//")) return null
+        if (!trimmed.endsWith(".png", ignoreCase = true)) return null
+        val allowedRoot = File(context.filesDir, "diy_frames").canonicalFile.toPath()
+        val candidate = runCatching { File(trimmed).canonicalFile }.getOrNull() ?: return null
+        if (!candidate.toPath().startsWith(allowedRoot)) return null
+        return candidate.takeIf { it.isFile }
+    }
+
+    private fun renderDiy(context: Context, src:Bitmap, meta:FrameMetadata):Bitmap {
         val cfg=meta.diyFrame; val awt=src.toAwt()
-        val pngPath=cfg.customPngPath
-        if(!pngPath.isNullOrBlank() && File(pngPath).isFile) {
-            val ov=runCatching { javax.imageio.ImageIO.read(File(pngPath)) }.getOrNull()
+        val safePng = safeCustomPngFile(context, cfg.customPngPath)
+        if(safePng!=null) {
+            val ov=runCatching { javax.imageio.ImageIO.read(safePng) }.getOrNull()
             if(ov!=null) {
                 val win=detectWindow(ov); val wf=(win[2]-win[0]).coerceAtLeast(.2f)
                 val sc=(minOf(src.width,3200)/(ov.width*wf)).coerceIn(.45f,3.2f)
@@ -173,8 +185,8 @@ object FrameRenderer {
             FilmFrameStyle.INSTAX_WIDE -> renderProceduralInstant(src,meta,dark=false,wide=true)
             FilmFrameStyle.FILM_120_6X6 -> renderFilm120(src,meta)
             FilmFrameStyle.DARKROOM_FILED -> renderDarkroomFiled(src,meta)
-            FilmFrameStyle.BLUR_GLASS -> renderDiy(src,meta.copy(diyFrame=DiyFrameConfig(DiyFrameBackdrop.BLUR_PHOTO,DiyFrameAspect.ORIGINAL,.085f,.08f,.025f,true)))
-            FilmFrameStyle.DIY_CUSTOM -> renderDiy(src,meta)
+            FilmFrameStyle.BLUR_GLASS -> renderDiy(context,src,meta.copy(diyFrame=DiyFrameConfig(DiyFrameBackdrop.BLUR_PHOTO,DiyFrameAspect.ORIGINAL,.085f,.08f,.025f,true)))
+            FilmFrameStyle.DIY_CUSTOM -> renderDiy(context,src,meta)
             else -> applyScannedOrGallery(src,style,meta)
         }
     }
@@ -327,14 +339,13 @@ object ExifExporter {
         try {
             val outputSet=if(keepExif || filmTag.isNotBlank()) buildExifOutputSet(sourceFile,keepExif,filmTag) else null
             if(outputSet!=null) {
-                tmp.outputStream().buffered().use { out ->
-                    runCatching {
+                val wroteExif = runCatching {
+                    tmp.outputStream().buffered().use { out ->
                         org.apache.commons.imaging.formats.jpeg.exif.ExifRewriter()
                             .updateExifMetadataLossless(rawBytes,out,outputSet)
-                    }.onFailure {
-                        out.flush(); tmp.writeBytes(rawBytes)
                     }
-                }
+                }.isSuccess
+                if (!wroteExif) tmp.writeBytes(rawBytes)
             } else {
                 tmp.writeBytes(rawBytes)
             }

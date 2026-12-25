@@ -125,11 +125,17 @@ fun CameraTabScreen(
     onRefreshUsb: () -> Unit,
     onOpenAiCommand: () -> Unit = {},
     onExportContactSheet: (List<CameraPhotoItem>) -> Unit = {},
+    onExportPolaroidCollage: (List<CameraPhotoItem>, Boolean) -> Unit = { _, _ -> },
+    onBalanceGroup: (List<CameraPhotoItem>) -> Unit = {},
+    onPushLanRelay: suspend (List<CameraPhotoItem>, String, String, (Int, Int, String) -> Unit) -> Result<String> = { _, _, _, _ -> Result.failure(UnsupportedOperationException()) },
     onRunBurstPicker: (List<CameraPhotoItem>) -> Unit = {}
 ) {
     var deleting by remember { mutableStateOf<List<CameraPhotoItem>>(emptyList()) }
     var showBatchRecipeMenu by remember { mutableStateOf(false) }
     var showBatchRateMenu by remember { mutableStateOf(false) }
+    var collageTargets by remember { mutableStateOf<List<CameraPhotoItem>?>(null) }
+    var lanTargets by remember { mutableStateOf<List<CameraPhotoItem>?>(null) }
+    val actionScope = androidx.compose.runtime.rememberCoroutineScope()
     val filteredPhotos = remember(photos, catalogEntries, triageFilter) {
         photos.filter { triageFilter.matches(catalogEntries[photoCatalogKey(it)]) }
     }
@@ -143,6 +149,86 @@ fun CameraTabScreen(
             text={Text("已选 ${deleting.size} 张，共 $count 个文件。成对的 RAW 和 JPEG 将一起删除，此操作无法撤销。")},
             confirmButton={ androidx.compose.material3.TextButton(onClick={val confirmed=deleting; deleting=emptyList(); onDeletePhotos(confirmed)}) { Text("确认删除",color=Color.Red) } },
             dismissButton={ androidx.compose.material3.TextButton(onClick={deleting=emptyList()}) { Text("取消") } })
+    }
+    collageTargets?.let { targets ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { collageTargets = null },
+            title = { Text("生成拍立得拼图画报 (${minOf(targets.size, 9)} 张)") },
+            text = { Text("选择背景纸基风格，将自动套用各张照片已调胶片色并无损导出 PNG：") },
+            confirmButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    androidx.compose.material3.TextButton(onClick = {
+                        val t = targets; collageTargets = null; onExportPolaroidCollage(t, false)
+                    }) { Text("暖棉纸底", color = DarkroomColors.AmberAccent) }
+                    androidx.compose.material3.TextButton(onClick = {
+                        val t = targets; collageTargets = null; onExportPolaroidCollage(t, true)
+                    }) { Text("深酒红底", color = Color(0xFFFF9284)) }
+                }
+            },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { collageTargets = null }) { Text("取消") } }
+        )
+    }
+    lanTargets?.let { targets ->
+        var hostInput by remember { mutableStateOf("") }
+        var pinInput by remember { mutableStateOf("") }
+        var busy by remember { mutableStateOf(false) }
+        var statusMsg by remember { mutableStateOf<String?>(null) }
+        val clip = androidx.compose.ui.platform.LocalClipboardManager.current
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { if (!busy) lanTargets = null },
+            title = { Text("局域网传给电脑 (${targets.size} 张)") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "在 Windows 端点顶栏「局域网接力」，输入显示的 IP:端口 与 6 位 PIN（或粘贴扫码链接），同一 Wi-Fi 免流量直传原片、星标与配方。",
+                        fontSize = 12.sp,
+                        color = DarkroomColors.TextSecondary
+                    )
+                    androidx.compose.material3.OutlinedTextField(
+                        value = hostInput,
+                        onValueChange = { hostInput = it; statusMsg = null },
+                        label = { Text("电脑地址或扫码链接") },
+                        placeholder = { Text("192.168.1.5:19532") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    androidx.compose.material3.OutlinedTextField(
+                        value = pinInput,
+                        onValueChange = { pinInput = it; statusMsg = null },
+                        label = { Text("6 位 PIN（链接含 pin 可留空）") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    androidx.compose.material3.TextButton(
+                        onClick = {
+                            val pasted = clip.getText()?.text.orEmpty().trim()
+                            if (pasted.isNotBlank()) hostInput = pasted
+                        },
+                        contentPadding = PaddingValues(0.dp)
+                    ) { Text("粘贴剪贴板链接", color = DarkroomColors.AmberAccent, fontSize = 12.sp) }
+                    statusMsg?.let { Text(it, color = DarkroomColors.AmberAccent, fontSize = 11.sp) }
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(
+                    enabled = !busy && hostInput.isNotBlank(),
+                    onClick = {
+                        busy = true
+                        statusMsg = "正在连接电脑端…"
+                        actionScope.launch {
+                            val res = onPushLanRelay(targets, hostInput, pinInput) { i, n, name ->
+                                statusMsg = "正在传输 $i/$n · $name"
+                            }
+                            busy = false
+                            statusMsg = res.getOrElse { "传输失败：${it.message}" }
+                        }
+                    }
+                ) { Text(if (busy) "传输中…" else "开始直传", color = DarkroomColors.AmberAccent) }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(enabled = !busy, onClick = { lanTargets = null }) { Text("关闭") }
+            }
+        )
     }
     val isSelecting = batchSelectedIds.isNotEmpty()
 
@@ -298,6 +384,54 @@ fun CameraTabScreen(
                             Text(
                                 text = "印相表",
                                 color = DarkroomColors.AmberAccent,
+                                fontSize = 11.sp,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                    item {
+                        val target = if (isSelecting) selectedPhotos else filteredPhotos
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = DarkroomColors.BgRaised,
+                            border = BorderStroke(0.8.dp, DarkroomColors.AmberAccent.copy(alpha = 0.45f)),
+                            modifier = Modifier.clickable { if (target.isNotEmpty()) collageTargets = target }
+                        ) {
+                            Text(
+                                text = "拍立得拼图",
+                                color = DarkroomColors.AmberAccent,
+                                fontSize = 11.sp,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                    item {
+                        val target = if (isSelecting) selectedPhotos else filteredPhotos
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = DarkroomColors.BgRaised,
+                            border = BorderStroke(0.8.dp, DarkroomColors.BorderHairline),
+                            modifier = Modifier.clickable { onBalanceGroup(target) }
+                        ) {
+                            Text(
+                                text = "拉齐整组",
+                                color = DarkroomColors.TextPrimary,
+                                fontSize = 11.sp,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                    item {
+                        val target = if (isSelecting) selectedPhotos else filteredPhotos
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = DarkroomColors.BgRaised,
+                            border = BorderStroke(0.8.dp, DarkroomColors.BorderHairline),
+                            modifier = Modifier.clickable { if (target.isNotEmpty()) lanTargets = target }
+                        ) {
+                            Text(
+                                text = "传给电脑",
+                                color = DarkroomColors.TextPrimary,
                                 fontSize = 11.sp,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                             )

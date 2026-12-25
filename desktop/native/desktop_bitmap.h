@@ -1,22 +1,38 @@
 #pragma once
 #include <cstdint>
 // Desktop pixels live in a direct RGBA buffer owned by the JVM bitmap.
-struct AndroidBitmapInfo { uint32_t width,height; int format; };
+struct AndroidBitmapInfo { uint32_t width, height, stride; int format; };
 constexpr int ANDROID_BITMAP_RESULT_SUCCESS=0, ANDROID_BITMAP_FORMAT_RGBA_8888=1;
 inline int AndroidBitmap_getInfo(JNIEnv* env,jobject bitmap,AndroidBitmapInfo* info) {
+    if (!env || !bitmap || !info) return -1;
     auto cls=env->GetObjectClass(bitmap);
-    info->width=env->GetIntField(bitmap,env->GetFieldID(cls,"width","I"));
-    info->height=env->GetIntField(bitmap,env->GetFieldID(cls,"height","I"));
-    info->format=1;
-    return 0;
+    if (!cls) return -1;
+    auto wFid = env->GetFieldID(cls,"width","I");
+    auto hFid = env->GetFieldID(cls,"height","I");
+    if (!wFid || !hFid) return -1;
+    jint w = env->GetIntField(bitmap, wFid);
+    jint h = env->GetIntField(bitmap, hFid);
+    if (w <= 0 || h <= 0 || w > 32768 || h > 32768) return -1;
+    info->width = static_cast<uint32_t>(w);
+    info->height = static_cast<uint32_t>(h);
+    info->stride = static_cast<uint32_t>(w) * 4u;
+    info->format = ANDROID_BITMAP_FORMAT_RGBA_8888;
+    return ANDROID_BITMAP_RESULT_SUCCESS;
 }
 inline int AndroidBitmap_lockPixels(JNIEnv* env,jobject bitmap,void** pixels) {
-    auto cls=env->GetObjectClass(bitmap);
-    auto buffer=env->GetObjectField(bitmap,env->GetFieldID(cls,"pixels","Ljava/nio/ByteBuffer;"));
+    if (!env || !bitmap || !pixels) return -1;
     AndroidBitmapInfo info;
-    AndroidBitmap_getInfo(env,bitmap,&info);
-    if(env->GetDirectBufferCapacity(buffer)<4LL*info.width*info.height) return -1;
+    if (AndroidBitmap_getInfo(env, bitmap, &info) != ANDROID_BITMAP_RESULT_SUCCESS) return -1;
+    auto cls=env->GetObjectClass(bitmap);
+    if (!cls) return -1;
+    auto bufFid = env->GetFieldID(cls,"pixels","Ljava/nio/ByteBuffer;");
+    if (!bufFid) return -1;
+    auto buffer=env->GetObjectField(bitmap, bufFid);
+    if (!buffer) return -1;
+    uint64_t need = static_cast<uint64_t>(info.width) * static_cast<uint64_t>(info.height) * 4ULL;
+    jlong cap = env->GetDirectBufferCapacity(buffer);
+    if (cap < 0 || static_cast<uint64_t>(cap) < need) return -1;
     *pixels=env->GetDirectBufferAddress(buffer);
-    return *pixels ? 0 : -1;
+    return *pixels ? ANDROID_BITMAP_RESULT_SUCCESS : -1;
 }
 inline int AndroidBitmap_unlockPixels(JNIEnv*,jobject) {return 0;}

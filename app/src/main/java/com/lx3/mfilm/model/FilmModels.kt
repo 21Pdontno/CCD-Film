@@ -5,7 +5,8 @@ import androidx.compose.ui.graphics.Color
 
 enum class MainTab(val label: String) {
     CAMERA("相机"),
-    VIDEO("视频"),
+    VIDEO("实况"),
+    CHAT("AI暗房"),
     FRAMES("边框"),
     PROFILE("我的")
 }
@@ -23,6 +24,73 @@ enum class FilmCategory(val label: String) {
     SLIDE("反转片"),
     BW("黑白"),
     CCD("CCD")
+}
+
+enum class LightLeakStyle(val label: String, val desc: String) {
+    NONE("无漏光", "关闭物理漏光"),
+    WARM_EDGE("暖橙边漏", "经典 135 右侧琥珀暖红漏光"),
+    AMBER_BOTTOM("琥珀底漏", "底片暗盒底部透出暖金余光"),
+    SUNSET_FLARE("夕阳斜光", "对角线暖橙复古斜射光晕"),
+    MAGENTA_BURN("洋红片头", "片头曝光边缘红紫烧灼漏光"),
+    SOFT_HAZE("柔雾微光", "双侧轻柔复古暖光雾气")
+}
+
+enum class HslBand(val label: String, val swatch: Color) {
+    RED("红", Color(0xFFE05246)),
+    ORANGE("橙·肤", Color(0xFFEB9852)),
+    YELLOW("黄", Color(0xFFE6C84C)),
+    GREEN("绿", Color(0xFF54B07A)),
+    BLUE("蓝", Color(0xFF4A90D9)),
+    PURPLE("紫", Color(0xFFA06EE0))
+}
+
+data class HslChannel(
+    val hue: Float = 0f,
+    val sat: Float = 0f,
+    val lum: Float = 0f
+) {
+    fun isNeutral(): Boolean =
+        kotlin.math.abs(hue) < 1e-3f && kotlin.math.abs(sat) < 1e-3f && kotlin.math.abs(lum) < 1e-3f
+}
+
+data class HslAdjustments(
+    val red: HslChannel = HslChannel(),
+    val orange: HslChannel = HslChannel(),
+    val yellow: HslChannel = HslChannel(),
+    val green: HslChannel = HslChannel(),
+    val blue: HslChannel = HslChannel(),
+    val purple: HslChannel = HslChannel()
+) {
+    fun channel(band: HslBand): HslChannel = when (band) {
+        HslBand.RED -> red ?: HslChannel()
+        HslBand.ORANGE -> orange ?: HslChannel()
+        HslBand.YELLOW -> yellow ?: HslChannel()
+        HslBand.GREEN -> green ?: HslChannel()
+        HslBand.BLUE -> blue ?: HslChannel()
+        HslBand.PURPLE -> purple ?: HslChannel()
+    }
+
+    fun withChannel(band: HslBand, ch: HslChannel): HslAdjustments = when (band) {
+        HslBand.RED -> copy(red = ch)
+        HslBand.ORANGE -> copy(orange = ch)
+        HslBand.YELLOW -> copy(yellow = ch)
+        HslBand.GREEN -> copy(green = ch)
+        HslBand.BLUE -> copy(blue = ch)
+        HslBand.PURPLE -> copy(purple = ch)
+    }
+
+    fun isNeutral(): Boolean = HslBand.entries.all { channel(it).isNeutral() }
+
+    fun toFloatArray18(): FloatArray {
+        val out = FloatArray(18)
+        HslBand.entries.forEachIndexed { idx, b ->
+            val ch = channel(b)
+            out[idx * 3 + 0] = ch.hue
+            out[idx * 3 + 1] = ch.sat
+            out[idx * 3 + 2] = ch.lum
+        }
+        return out
+    }
 }
 
 enum class BwColorFilter(val label: String, val tintColor: Color) {
@@ -240,18 +308,28 @@ data class PhotoAdjustments(
     val chromaNoise: Float = 0f, val jawTrim: Float = 0f,
     val ratio: Float = 0f, val zoom: Float = 1f, val x: Float = 0f, val y: Float = 0f,
     val frameX: Float = 0f, val frameY: Float = 0f, val frameZoom: Float = 1f,
-    val liquifyStrokes: List<LiquifyStroke> = emptyList()
+    val liquifyStrokes: List<LiquifyStroke> = emptyList(),
+    val skippedFaceIndices: Set<Int> = emptySet(),
+    val hsl: HslAdjustments = HslAdjustments()
 ) {
-    /** Gson-safe accessor (legacy saved JSON omits liquifyStrokes and deserializes null). */
+    /** Gson-safe accessors (legacy saved JSON omits newer fields and deserializes null). */
     val safeLiquifyStrokes: List<LiquifyStroke>
         get() = @Suppress("USELESS_ELVIS") (liquifyStrokes ?: emptyList())
+    val safeSkippedFaceIndices: Set<Int>
+        get() = @Suppress("USELESS_ELVIS") (skippedFaceIndices ?: emptySet())
+    val safeHsl: HslAdjustments
+        get() = @Suppress("USELESS_ELVIS") (hsl ?: HslAdjustments())
 }
 
 data class FaceRegion(val x: Float, val y: Float, val eyeSpan: Float,
     val leftJawX: Float, val leftJawY: Float, val rightJawX: Float, val rightJawY: Float,
     val additionalFaces: List<FaceRegion> = emptyList(),
     // Normalized xy pairs: outer eyes, nose, mouth corners, then six contour pairs.
-    val contour: List<Float> = emptyList())
+    val contour: List<Float> = emptyList()) {
+    fun allFaces(): List<FaceRegion> = (listOf(this) + additionalFaces).take(16)
+    fun activeFaces(skippedIndices: Set<Int>): List<FaceRegion> =
+        allFaces().filterIndexed { idx, _ -> idx !in skippedIndices }
+}
 
 data class DevelopSettings(
     val adjustments: PhotoAdjustments = PhotoAdjustments(),
@@ -271,8 +349,13 @@ data class DevelopSettings(
     val printPaper: PrintPaperProfile = PrintPaperProfile.STANDARD,
     val frameStyle: FilmFrameStyle = FilmFrameStyle.NONE,
     val diyFrame: DiyFrameConfig = DiyFrameConfig(),
-    val dateStampEnabled: Boolean = false
+    val dateStampEnabled: Boolean = false,
+    val lightLeakStyle: LightLeakStyle = LightLeakStyle.NONE,
+    val lightLeakStrength: Float = 0.0f
 ) {
+    val safeLightLeakStyle: LightLeakStyle
+        get() = @Suppress("USELESS_ELVIS") (lightLeakStyle ?: LightLeakStyle.NONE)
+
     val isModified: Boolean
         get() = adjustments != PhotoAdjustments() || intensity != 1.0f ||
             exposureEv != 0.0f ||
@@ -288,7 +371,8 @@ data class DevelopSettings(
             vignetteScale != 1.0f ||
             printPaper != PrintPaperProfile.STANDARD ||
             frameStyle != FilmFrameStyle.NONE ||
-            dateStampEnabled
+            dateStampEnabled ||
+            (safeLightLeakStyle != LightLeakStyle.NONE && lightLeakStrength > 0.005f)
 }
 
 enum class PhotoSourceType {

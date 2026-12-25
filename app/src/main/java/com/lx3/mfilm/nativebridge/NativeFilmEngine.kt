@@ -147,6 +147,9 @@ object NativeFilmEngine {
             settings.vignetteScale,
             settings.printPaper.ordinal,
             bypassOriginal,
+            settings.adjustments.safeHsl.toFloatArray18(),
+            settings.safeLightLeakStyle.ordinal,
+            settings.lightLeakStrength,
             outBitmap
         )
     }
@@ -181,7 +184,10 @@ object NativeFilmEngine {
             settings.vignetteScale,
             settings.printPaper.ordinal,
             bypassOriginal,
-            frameSeed
+            frameSeed,
+            settings.adjustments.safeHsl.toFloatArray18(),
+            settings.safeLightLeakStyle.ordinal,
+            settings.lightLeakStrength
         )
     }
 
@@ -211,6 +217,9 @@ object NativeFilmEngine {
         vignetteScale: Float,
         printPaper: Int,
         bypassOriginal: Boolean,
+        hsl18: FloatArray,
+        lightLeakStyle: Int,
+        lightLeakStrength: Float,
         outBitmap: Bitmap
     ): Boolean
 
@@ -234,7 +243,10 @@ object NativeFilmEngine {
         vignetteScale: Float,
         printPaper: Int,
         bypassOriginal: Boolean,
-        frameSeed: Int
+        frameSeed: Int,
+        hsl18: FloatArray,
+        lightLeakStyle: Int,
+        lightLeakStrength: Float
     ): Boolean
 
     private external fun nativeGetBuiltinLutBytes(index: Int): ByteArray?

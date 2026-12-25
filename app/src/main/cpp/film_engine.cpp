@@ -126,6 +126,7 @@ inline int clampInt(int v, int lo, int hi) {
 }
 
 inline float clampFloat(float v, float lo, float hi) {
+    if (!std::isfinite(v)) return lo;
     return v < lo ? lo : (v > hi ? hi : v);
 }
 
@@ -767,13 +768,17 @@ bool FilmEngine::loadCustomCube(const char* text, size_t len, std::string& outTi
         return false;
     }
 
-    // Preserve optional DOMAIN_MIN / DOMAIN_MAX tags alongside aras-p/smol-cube parsing.
+    // Preserve optional DOMAIN_MIN / DOMAIN_MAX tags across full header before data lines begin.
     float domMin[3] = {0.f, 0.f, 0.f};
     float domMax[3] = {1.f, 1.f, 1.f};
     {
-        std::istringstream iss(std::string(text, std::min<size_t>(len, 4096)));
-        std::string line;
-        while (std::getline(iss, line)) {
+        size_t pos = 0;
+        while (pos < len) {
+            size_t nl = pos;
+            while (nl < len && text[nl] != '\n') ++nl;
+            std::string line(text + pos, nl - pos);
+            pos = (nl < len) ? (nl + 1) : len;
+            if (!line.empty() && line[0] >= '+' && line[0] <= '9') break;
             if (line.rfind("DOMAIN_MIN", 0) == 0) {
                 std::istringstream ls(line.substr(10));
                 ls >> domMin[0] >> domMin[1] >> domMin[2];
@@ -783,28 +788,15 @@ bool FilmEngine::loadCustomCube(const char* text, size_t len, std::string& outTi
             }
         }
     }
-
-    // Parse via vendored aras-p/smol-cube (MIT/Unlicense) instead of a hand-rolled .cube reader.
-    const auto tmpPath = std::filesystem::temp_directory_path() /
-        ("ccd_cube_" + std::to_string(reinterpret_cast<uintptr_t>(text)) + ".cube");
-    {
-        FILE* fp =
-#ifdef _WIN32
-            _wfopen(tmpPath.c_str(), L"wb");
-#else
-            std::fopen(tmpPath.c_str(), "wb");
-#endif
-        if (!fp) {
-            outError = "Unable to stage .cube file for parser";
+    for (int c = 0; c < 3; ++c) {
+        if (!std::isfinite(domMin[c]) || !std::isfinite(domMax[c]) || domMax[c] <= domMin[c]) {
+            outError = "Invalid DOMAIN_MIN/DOMAIN_MAX in .cube file";
             return false;
         }
-        std::fwrite(text, 1, len, fp);
-        std::fclose(fp);
     }
 
-    smcube_luts* luts = smcube_load_from_file_resolve_cube(tmpPath.string().c_str());
-    std::error_code ec;
-    std::filesystem::remove(tmpPath, ec);
+    // Parse directly from memory via vendored aras-p/smol-cube (zero temp files on Android/Windows).
+    smcube_luts* luts = smcube_load_from_memory_resolve_cube(text, len);
 
     if (!luts || smcube_get_count(luts) == 0) {
         if (luts) smcube_free(luts);
@@ -847,6 +839,13 @@ bool FilmEngine::loadCustomCube(const char* text, size_t len, std::string& outTi
     smcube_lut_convert_data(luts, idx3d, smcube_data_type::Float32, 3, parsed.data.data());
     smcube_free(luts);
 
+    for (float v : parsed.data) {
+        if (!std::isfinite(v)) {
+            outError = ".cube file contains NaN/Inf values";
+            return false;
+        }
+    }
+
     customCube_ = std::move(parsed);
     outTitle = customCube_.title;
     return true;
@@ -873,7 +872,9 @@ bool FilmEngine::extractRawThumb(const std::string& path, std::vector<uint8_t>& 
         return false;
     }
     const auto* ptr = reinterpret_cast<const uint8_t*>(raw.imgdata.thumbnail.thumb);
-    outJpeg.assign(ptr, ptr + raw.imgdata.thumbnail.tlength);
+    const int64_t tlen = raw.imgdata.thumbnail.tlength;
+    if (tlen <= 0 || tlen > 64LL * 1024LL * 1024LL) return false;
+    outJpeg.assign(ptr, ptr + static_cast<size_t>(tlen));
     return true;
 }
 
@@ -923,6 +924,12 @@ bool FilmEngine::decodeRaw(const std::string& path, int maxDim, bool halfSize,
 
     const int srcW = mem->width;
     const int srcH = mem->height;
+    constexpr uint64_t MAX_IMAGE_PIXELS = 100000000ULL;
+    if (static_cast<uint64_t>(srcW) * static_cast<uint64_t>(srcH) > MAX_IMAGE_PIXELS) {
+        LibRaw::dcraw_clear_mem(mem);
+        outError = "Image dimensions exceed safety limit";
+        return false;
+    }
     const auto* src16 = reinterpret_cast<const uint16_t*>(mem->data);
 
     int dstW = srcW;
@@ -949,12 +956,12 @@ bool FilmEngine::decodeRaw(const std::string& path, int maxDim, bool halfSize,
         }
     } else {
         for (int dy = 0; dy < dstH; ++dy) {
-            int y0 = (dy * srcH) / dstH;
-            int y1 = std::max(y0 + 1, ((dy + 1) * srcH) / dstH);
+            int y0 = static_cast<int>((static_cast<int64_t>(dy) * srcH) / dstH);
+            int y1 = std::max(y0 + 1, static_cast<int>((static_cast<int64_t>(dy + 1) * srcH) / dstH));
             uint16_t* dstRow = outImg.lin.data() + static_cast<size_t>(dy) * dstW * 3;
             for (int dx = 0; dx < dstW; ++dx) {
-                int x0 = (dx * srcW) / dstW;
-                int x1 = std::max(x0 + 1, ((dx + 1) * srcW) / dstW);
+                int x0 = static_cast<int>((static_cast<int64_t>(dx) * srcW) / dstW);
+                int x1 = std::max(x0 + 1, static_cast<int>((static_cast<int64_t>(dx + 1) * srcW) / dstW));
                 uint64_t sr = 0, sg = 0, sb = 0, cnt = 0;
                 for (int sy = y0; sy < y1; ++sy) {
                     const uint16_t* srow = src16 + static_cast<size_t>(sy) * srcW * 3;
@@ -979,8 +986,14 @@ bool FilmEngine::decodeRaw(const std::string& path, int maxDim, bool halfSize,
     return true;
 }
 
-bool FilmEngine::fromSrgbRgba(const uint8_t* rgba, int width, int height, LinearImage& outImg) {
+bool FilmEngine::fromSrgbRgba(const uint8_t* rgba, int width, int height, LinearImage& outImg,
+                             size_t rowStrideBytes) {
     if (!rgba || width <= 0 || height <= 0) return false;
+    const uint64_t pixels = static_cast<uint64_t>(width) * static_cast<uint64_t>(height);
+    if (pixels > 100000000ULL) return false;
+    const size_t minStride = static_cast<size_t>(width) * 4u;
+    const size_t stride = (rowStrideBytes == 0u) ? minStride : rowStrideBytes;
+    if (stride < minStride) return false;
     static const std::array<uint16_t, 256> srgbToLin4096 = []() {
         std::array<uint16_t, 256> tbl{};
         for (int i = 0; i < 256; ++i) {
@@ -992,12 +1005,15 @@ bool FilmEngine::fromSrgbRgba(const uint8_t* rgba, int width, int height, Linear
     outImg.width = width;
     outImg.height = height;
     outImg.fromRaw = false;
-    outImg.lin.resize(static_cast<size_t>(width) * height * 3);
-    const size_t n = static_cast<size_t>(width) * height;
-    for (size_t i = 0; i < n; ++i) {
-        outImg.lin[i * 3 + 0] = srgbToLin4096[rgba[i * 4 + 0]];
-        outImg.lin[i * 3 + 1] = srgbToLin4096[rgba[i * 4 + 1]];
-        outImg.lin[i * 3 + 2] = srgbToLin4096[rgba[i * 4 + 2]];
+    outImg.lin.resize(static_cast<size_t>(pixels) * 3u);
+    for (int y = 0; y < height; ++y) {
+        const uint8_t* srow = rgba + static_cast<size_t>(y) * stride;
+        uint16_t* drow = outImg.lin.data() + static_cast<size_t>(y) * width * 3u;
+        for (int x = 0; x < width; ++x) {
+            drow[x * 3 + 0] = srgbToLin4096[srow[x * 4 + 0]];
+            drow[x * 3 + 1] = srgbToLin4096[srow[x * 4 + 1]];
+            drow[x * 3 + 2] = srgbToLin4096[srow[x * 4 + 2]];
+        }
     }
     outImg.autoEv = 0.0f;
     outImg.seed = static_cast<uint32_t>(width * 7919u ^ height * 104729u ^ 54321u);
@@ -1050,21 +1066,29 @@ bool FilmEngine::createDownsampled(const LinearImage& src, int maxDim, LinearIma
     return true;
 }
 
-bool FilmEngine::render(const LinearImage& img, const DevelopParams& params, uint8_t* outRgba) const {
+bool FilmEngine::render(const LinearImage& img, const DevelopParams& params, uint8_t* outRgba,
+                        size_t rowStrideBytes) const {
     if (!outRgba || img.width <= 0 || img.height <= 0 || img.lin.empty()) return false;
 
     const int W = img.width;
     const int H = img.height;
+    const size_t minStride = static_cast<size_t>(W) * 4u;
+    const size_t outStride = (rowStrideBytes == 0u) ? minStride : rowStrideBytes;
+    if (outStride < minStride) return false;
+    if (static_cast<uint64_t>(W) * static_cast<uint64_t>(H) > 100000000ULL) return false;
 
     const float origGain = img.fromRaw ? std::exp2(img.autoEv) : 1.0f;
 
     if (params.bypassOriginal) {
-        const size_t n = static_cast<size_t>(W) * H;
-        for (size_t i = 0; i < n; ++i) {
-            outRgba[i * 4 + 0] = linearToSrgb8((img.lin[i * 3 + 0] / 4096.f) * origGain);
-            outRgba[i * 4 + 1] = linearToSrgb8((img.lin[i * 3 + 1] / 4096.f) * origGain);
-            outRgba[i * 4 + 2] = linearToSrgb8((img.lin[i * 3 + 2] / 4096.f) * origGain);
-            outRgba[i * 4 + 3] = 255;
+        for (int y = 0; y < H; ++y) {
+            const uint16_t* srow = img.lin.data() + static_cast<size_t>(y) * W * 3u;
+            uint8_t* drow = outRgba + static_cast<size_t>(y) * outStride;
+            for (int x = 0; x < W; ++x) {
+                drow[x * 4 + 0] = linearToSrgb8((srow[x * 3 + 0] / 4096.f) * origGain);
+                drow[x * 4 + 1] = linearToSrgb8((srow[x * 3 + 1] / 4096.f) * origGain);
+                drow[x * 4 + 2] = linearToSrgb8((srow[x * 3 + 2] / 4096.f) * origGain);
+                drow[x * 4 + 3] = 255;
+            }
         }
         return true;
     }
@@ -1144,7 +1168,7 @@ bool FilmEngine::render(const LinearImage& img, const DevelopParams& params, uin
             if (counts[i] > 0) glow[i] /= static_cast<float>(counts[i]);
         }
         if (ccdSmearAmt > 1e-4f) {
-            const float denom = static_cast<float>(std::max(1, H * (W / std::max(1, GW))));
+            const float denom = static_cast<float>(std::max<int64_t>(1, static_cast<int64_t>(H) * (W / std::max(1, GW))));
             for (int x = 0; x < GW; ++x) {
                 colSmear[x] = std::min(colSmear[x] / denom, 1600.f) * ccdSmearAmt;
             }
@@ -1196,6 +1220,147 @@ bool FilmEngine::render(const LinearImage& img, const DevelopParams& params, uin
     const int printPaper = clampInt(params.printPaper, 0, 9);
     const uint8_t* cineonLut = useCustomCube ? nullptr : builtinLuts_[safeIdx].data();
 
+    // 6-band selective HSL (Red 0°, Orange/Skin 30°, Yellow 60°, Green 120°, Blue 220°, Purple 295°)
+    bool doHsl = false;
+    for (int i = 0; i < 18; ++i) {
+        if (std::abs(params.hsl[i]) > 1e-3f) { doHsl = true; break; }
+    }
+    static constexpr float kHslCenters[6] = { 0.f, 32.f, 62.f, 125.f, 220.f, 295.f };
+    static constexpr float kHslWidths[6]  = { 34.f, 30.f, 34.f, 58.f, 60.f, 55.f };
+
+    auto applyHsl6 = [&](uint8_t rgb[3]) {
+        float rf = rgb[0] * (1.f / 255.f);
+        float gf = rgb[1] * (1.f / 255.f);
+        float bf = rgb[2] * (1.f / 255.f);
+        float cMax = std::max(rf, std::max(gf, bf));
+        float cMin = std::min(rf, std::min(gf, bf));
+        float delta = cMax - cMin;
+        if (delta < 1e-4f) return;
+        float hDeg;
+        if (cMax == rf)      hDeg = 60.f * std::fmod((gf - bf) / delta + 6.f, 6.f);
+        else if (cMax == gf) hDeg = 60.f * ((bf - rf) / delta + 2.f);
+        else                 hDeg = 60.f * ((rf - gf) / delta + 4.f);
+        float sVal = delta / cMax;
+        float vVal = cMax;
+
+        float dH = 0.f, dS = 0.f, dL = 0.f;
+        for (int b = 0; b < 6; ++b) {
+            float bh = clampFloat(params.hsl[b * 3 + 0], -1.f, 1.f);
+            float bs = clampFloat(params.hsl[b * 3 + 1], -1.f, 1.f);
+            float bl = clampFloat(params.hsl[b * 3 + 2], -1.f, 1.f);
+            if (std::abs(bh) < 1e-3f && std::abs(bs) < 1e-3f && std::abs(bl) < 1e-3f) continue;
+            float dist = std::abs(hDeg - kHslCenters[b]);
+            if (dist > 180.f) dist = 360.f - dist;
+            if (dist >= kHslWidths[b]) continue;
+            float t = 1.f - dist / kHslWidths[b];
+            float w = t * t * (3.f - 2.f * t);
+            dH += bh * w;
+            dS += bs * w;
+            dL += bl * w;
+        }
+        if (std::abs(dH) < 1e-4f && std::abs(dS) < 1e-4f && std::abs(dL) < 1e-4f) return;
+
+        // Smooth chroma fade near neutral grays so grays never tint unexpectedly
+        float chromaW = clampFloat(sVal * 4.f, 0.f, 1.f);
+        hDeg += dH * 28.f * chromaW;
+        if (!std::isfinite(hDeg)) return;
+        hDeg = std::fmod(hDeg, 360.f);
+        if (hDeg < 0.f) hDeg += 360.f;
+        sVal = clampFloat(sVal * (1.f + dS * 0.65f), 0.f, 1.f);
+        vVal = clampFloat(vVal + dL * 0.24f * chromaW * (0.25f + 0.75f * (1.f - std::abs(2.f * vVal - 1.f))), 0.f, 1.f);
+
+        float c = vVal * sVal;
+        float hp = hDeg / 60.f;
+        float x = c * (1.f - std::abs(std::fmod(hp, 2.f) - 1.f));
+        float m = vVal - c;
+        float r1 = 0.f, g1 = 0.f, b1 = 0.f;
+        int sec = clampInt(static_cast<int>(hp), 0, 5);
+        switch (sec) {
+            case 0: r1 = c; g1 = x; b1 = 0; break;
+            case 1: r1 = x; g1 = c; b1 = 0; break;
+            case 2: r1 = 0; g1 = c; b1 = x; break;
+            case 3: r1 = 0; g1 = x; b1 = c; break;
+            case 4: r1 = x; g1 = 0; b1 = c; break;
+            default: r1 = c; g1 = 0; b1 = x; break;
+        }
+        rgb[0] = static_cast<uint8_t>(clampInt(static_cast<int>((r1 + m) * 255.f + 0.5f), 0, 255));
+        rgb[1] = static_cast<uint8_t>(clampInt(static_cast<int>((g1 + m) * 255.f + 0.5f), 0, 255));
+        rgb[2] = static_cast<uint8_t>(clampInt(static_cast<int>((b1 + m) * 255.f + 0.5f), 0, 255));
+    };
+
+    // Physical optical light-leak overlay (5 analog styles, screen-blended with organic film waves)
+    const int leakStyle = clampInt(params.lightLeakStyle, 0, 5);
+    const float leakAmt = (leakStyle > 0) ? clampFloat(params.lightLeakStrength, 0.f, 1.f) : 0.f;
+    const bool doLeak = (leakStyle > 0 && leakAmt > 1e-3f);
+    const float invW = 1.f / std::max(1, W - 1);
+    const float invH = 1.f / std::max(1, H - 1);
+
+    auto applyLightLeak = [&](uint8_t rgb[3], float u, float v) {
+        float lr = 0.f, lg = 0.f, lb = 0.f;
+        const float wave = 0.86f + 0.14f * std::sin(v * 7.5f + u * 3.2f);
+        switch (leakStyle) {
+            case 1: { // Warm Edge: classic 35mm right-edge red-orange sprocket leak
+                float edge = clampFloat((u - 0.62f) / 0.38f, 0.f, 1.f);
+                float core = edge * edge * (0.72f + 0.28f * std::exp(-std::pow((v - 0.42f) / 0.48f, 2.f))) * wave;
+                float hot = std::pow(edge, 4.f) * 0.65f;
+                lr = (core * 0.92f + hot * 0.98f);
+                lg = (core * 0.24f + hot * 0.58f);
+                lb = (core * 0.05f + hot * 0.14f);
+                break;
+            }
+            case 2: { // Amber Bottom: bottom cassette warm gold glow
+                float bot = clampFloat((v - 0.58f) / 0.42f, 0.f, 1.f);
+                float side = std::exp(-std::pow((u - 0.34f) / 0.45f, 2.f));
+                float core = bot * bot * (0.55f + 0.55f * side) * wave;
+                lr = core * 0.96f;
+                lg = core * 0.52f;
+                lb = core * 0.10f;
+                break;
+            }
+            case 3: { // Sunset Flare: diagonal warm optical streak from top-left
+                float diag = std::exp(-std::pow((u * 0.85f + v * 0.55f - 0.28f) / 0.30f, 2.f));
+                float corner = std::exp(-((u * u + v * v) / 0.28f));
+                float core = (diag * 0.62f + corner * 0.75f) * wave;
+                lr = core * 0.98f;
+                lg = core * 0.44f;
+                lb = core * 0.12f;
+                break;
+            }
+            case 4: { // Magenta Burn: first-of-roll left edge ruby/magenta burn
+                float left = clampFloat((0.36f - u) / 0.36f, 0.f, 1.f);
+                float band = std::exp(-std::pow((u - 0.18f) / 0.10f, 2.f)) * 0.55f;
+                float core = (left * left * 0.88f + band) * wave;
+                lr = core * 0.92f;
+                lg = core * 0.14f;
+                lb = core * 0.46f;
+                break;
+            }
+            case 5: { // Soft Haze: gentle vintage dual-edge amber mist
+                float lE = clampFloat((0.28f - u) / 0.28f, 0.f, 1.f);
+                float rE = clampFloat((u - 0.70f) / 0.30f, 0.f, 1.f);
+                float core = (lE * lE * 0.48f + rE * rE * 0.58f) * (0.82f + 0.18f * std::cos(v * 5.0f));
+                lr = core * 0.95f;
+                lg = core * 0.62f;
+                lb = core * 0.32f;
+                break;
+            }
+            default: break;
+        }
+        lr = clampFloat(lr * leakAmt, 0.f, 0.95f);
+        lg = clampFloat(lg * leakAmt, 0.f, 0.95f);
+        lb = clampFloat(lb * leakAmt, 0.f, 0.95f);
+        // Optical Screen blend: preserves shadows gracefully and blooms highlights naturally
+        float r0 = rgb[0] * (1.f / 255.f);
+        float g0 = rgb[1] * (1.f / 255.f);
+        float b0 = rgb[2] * (1.f / 255.f);
+        float ro = 1.f - (1.f - r0) * (1.f - lr);
+        float go = 1.f - (1.f - g0) * (1.f - lg);
+        float bo = 1.f - (1.f - b0) * (1.f - lb);
+        rgb[0] = static_cast<uint8_t>(clampInt(static_cast<int>(ro * 255.f + 0.5f), 0, 255));
+        rgb[1] = static_cast<uint8_t>(clampInt(static_cast<int>(go * 255.f + 0.5f), 0, 255));
+        rgb[2] = static_cast<uint8_t>(clampInt(static_cast<int>(bo * 255.f + 0.5f), 0, 255));
+    };
+
     unsigned int numThreads = std::thread::hardware_concurrency();
     if (numThreads < 2) numThreads = 2;
     if (numThreads > 8) numThreads = 8;
@@ -1204,7 +1369,7 @@ bool FilmEngine::render(const LinearImage& img, const DevelopParams& params, uin
     auto worker = [&](int yStart, int yEnd) {
         for (int y = yStart; y < yEnd; ++y) {
             const uint16_t* srcRow = img.lin.data() + static_cast<size_t>(y) * W * 3;
-            uint8_t* dstRow = outRgba + static_cast<size_t>(y) * W * 4;
+            uint8_t* dstRow = outRgba + static_cast<size_t>(y) * outStride;
             const int vy = 4096 - vigY[y];
 
             float gyf = (static_cast<float>(y) + 0.5f) * GH / H - 0.5f;
@@ -1291,6 +1456,14 @@ bool FilmEngine::render(const LinearImage& img, const DevelopParams& params, uin
                     applyPrintPaper(rgb, printPaper);
                 }
 
+                if (doHsl && !isMono) {
+                    applyHsl6(rgb);
+                }
+
+                if (doLeak) {
+                    applyLightLeak(rgb, x * invW, y * invH);
+                }
+
                 if (doGrain) {
                     const uint32_t grainSeed = (params.frameSeed != 0u) ? params.frameSeed : img.seed;
                     int l = (rgb[0] * 77 + rgb[1] * 150 + rgb[2] * 29) >> 8;
@@ -1354,26 +1527,31 @@ bool FilmEngine::render(const LinearImage& img, const DevelopParams& params, uin
         for (auto& th : pool) th.join();
     }
 
-    // Early-2000s CCD ISP micro-edge sharpening pass (3x3 unsharp mask)
+    // Early-2000s CCD ISP micro-edge sharpening pass (3x3 unsharp mask using 3-row rolling buffer)
     if (isCcd && spec.ccdSharpen > 1e-3f && W >= 320 && H >= 240 && intensity > 0.05f) {
         const float amt = spec.ccdSharpen * intensity;
-        std::vector<uint8_t> copy(outRgba, outRgba + static_cast<size_t>(W) * H * 4);
+        const size_t rowBytes = static_cast<size_t>(W) * 4u;
+        std::vector<uint8_t> prevRow(rowBytes);
+        std::vector<uint8_t> currRow(rowBytes);
+        std::vector<uint8_t> nextRow(rowBytes);
+        std::memcpy(prevRow.data(), outRgba, rowBytes);
+        std::memcpy(currRow.data(), outRgba + outStride, rowBytes);
         for (int y = 1; y < H - 1; ++y) {
-            const uint8_t* prev = copy.data() + static_cast<size_t>(y - 1) * W * 4;
-            const uint8_t* curr = copy.data() + static_cast<size_t>(y) * W * 4;
-            const uint8_t* next = copy.data() + static_cast<size_t>(y + 1) * W * 4;
-            uint8_t* dst = outRgba + static_cast<size_t>(y) * W * 4;
+            std::memcpy(nextRow.data(), outRgba + static_cast<size_t>(y + 1) * outStride, rowBytes);
+            uint8_t* dst = outRgba + static_cast<size_t>(y) * outStride;
             for (int x = 1; x < W - 1; ++x) {
                 const int o = x * 4;
                 for (int c = 0; c < 3; ++c) {
-                    int center = curr[o + c];
-                    int avg = (prev[o + c] + next[o + c] + curr[o - 4 + c] + curr[o + 4 + c]) >> 2;
+                    int center = currRow[o + c];
+                    int avg = (prevRow[o + c] + nextRow[o + c] + currRow[o - 4 + c] + currRow[o + 4 + c]) >> 2;
                     int diff = center - avg;
                     if (std::abs(diff) > 3) {
                         dst[o + c] = static_cast<uint8_t>(clampInt(center + static_cast<int>(diff * amt), 0, 255));
                     }
                 }
             }
+            prevRow.swap(currRow);
+            currRow.swap(nextRow);
         }
     }
 

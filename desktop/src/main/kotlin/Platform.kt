@@ -127,6 +127,9 @@ class Preferences(private val file:File) {
     }.isSuccess
     fun apply(){ commit() }
 }
+// Desktop stores user API config inside the local user Data/settings DataStore.
+fun protectSecret(plain: String): String = plain
+fun unprotectSecret(stored: String): String = stored
 open class PlatformViewModel(app:Application) {
     protected val workScope=CoroutineScope(Dispatchers.Main.immediate+SupervisorJob())
     open fun onCleared(){ workScope.cancel() }

@@ -75,6 +75,7 @@ class StudioController(
     var showSettingsDialog by mutableStateOf(false)
     var showAiOptimizeDialog by mutableStateOf(false)
     var showAiCommandDialog by mutableStateOf(false)
+    var showLanRelayDialog by mutableStateOf(false)
     var showDeleteDialog by mutableStateOf(false)
     var textInputActive by mutableStateOf(false)
     var deleteTargets by mutableStateOf<List<CameraPhotoItem>>(emptyList())
@@ -106,7 +107,11 @@ class StudioController(
             return
         }
         runCatching {
-            ProcessBuilder("explorer.exe", "/select,${file.absolutePath}").start()
+            if (file.absolutePath.contains(',')) {
+                ProcessBuilder("explorer.exe", file.parentFile?.absolutePath ?: file.absolutePath).start()
+            } else {
+                ProcessBuilder("explorer.exe", "/select,${file.absolutePath}").start()
+            }
             lastStatus = "已在资源管理器中定位：${file.name}"
         }.onFailure {
             lastStatus = "打开资源管理器失败：${it.message}"
@@ -423,6 +428,49 @@ fun DesktopStudio(
         }
     }
 
+    // Keep MainViewModel catalog & AI mutations synced with Desktop Studio's single source of truth
+    LaunchedEffect(vm, controller) {
+        vm.syncExternalCatalogEntries(controller.catalog.entries.mapValues { (_, v) ->
+            com.lx3.mfilm.settings.PhotoCatalogEntry(
+                rating = v.rating, excluded = v.excluded, group = v.group, note = v.note, settings = v.settings, cube = v.cube
+            )
+        })
+        vm.onCatalogChangedByAi = { updates ->
+            javax.swing.SwingUtilities.invokeLater {
+                val mut = controller.catalog.entries.toMutableMap()
+                for ((k, v) in updates) {
+                    val empty = v.rating == 0 && !v.excluded && v.group.isBlank() &&
+                        v.note.isBlank() && v.settings == null && v.cube == null
+                    if (empty) mut.remove(k) else mut[k] = PhotoCatalogEntry(
+                        rating = v.rating, excluded = v.excluded, group = v.group, note = v.note, settings = v.settings, cube = v.cube
+                    )
+                }
+                controller.catalog = controller.catalog.copy(entries = mut)
+                controller.persist()
+            }
+        }
+        vm.desktopBatchExportHandler = { targets, includesCollage, _ ->
+            javax.swing.SwingUtilities.invokeLater {
+                controller.selectedKeys = targets.map(::photoStableKey).toSet()
+                controller.showExportDialog = true
+                controller.lastStatus = if (includesCollage) {
+                    "已选中 ${targets.size} 张待导出（请在导出弹窗确认路径并勾选拼图）"
+                } else {
+                    "已选中 ${targets.size} 张待导出（请在导出弹窗点击确认导出）"
+                }
+            }
+        }
+    }
+
+    // Mirror user catalog edits (rating / exclude / group) into MainViewModel so AI reads live state
+    LaunchedEffect(controller.catalog.entries) {
+        vm.syncExternalCatalogEntries(controller.catalog.entries.mapValues { (_, v) ->
+            com.lx3.mfilm.settings.PhotoCatalogEntry(
+                rating = v.rating, excluded = v.excluded, group = v.group, note = v.note, settings = v.settings, cube = v.cube
+            )
+        })
+    }
+
     // Persist edits back to the active photo's catalog entry whenever user changes sliders
     LaunchedEffect(editorState.activePhoto?.id, editorState.settings) {
         val active = editorState.activePhoto ?: return@LaunchedEffect
@@ -516,6 +564,7 @@ fun DesktopStudio(
             onOpenSettings = { controller.showSettingsDialog = true },
             onOpenAiOptimize = { controller.showAiOptimizeDialog = true },
             onOpenAiCommand = { controller.showAiCommandDialog = true },
+            onOpenLanRelay = { controller.showLanRelayDialog = true },
             onSwitchLegacy = onSwitchLegacyMobile
         )
 
@@ -1138,6 +1187,114 @@ fun DesktopStudio(
             onDismiss = { controller.showAiCommandDialog = false }
         )
     }
+
+    if (controller.showLanRelayDialog) {
+        var receivedList by remember { mutableStateOf(listOf<String>()) }
+        val relayServer = remember {
+            LanRelayServer { rec ->
+                javax.swing.SwingUtilities.invokeLater {
+                    val k = rec.file.absolutePath.lowercase()
+                    if (rec.rating > 0 || rec.group.isNotBlank() || rec.settings != null) {
+                        val mut = controller.catalog.entries.toMutableMap()
+                        val prev = mut[k] ?: PhotoCatalogEntry()
+                        mut[k] = prev.copy(
+                            rating = if (rec.rating > 0) rec.rating else prev.rating,
+                            group = rec.group.ifBlank { prev.group },
+                            settings = rec.settings ?: prev.settings
+                        )
+                        controller.catalog = controller.catalog.copy(entries = mut)
+                        controller.persist()
+                    }
+                    receivedList = (receivedList + rec.file.name).takeLast(12)
+                    controller.lastStatus = "局域网已收到：${rec.file.name}"
+                }
+            }
+        }
+        var shareUrl by remember { mutableStateOf<String?>(null) }
+        var startErr by remember { mutableStateOf<String?>(null) }
+        DisposableEffect(Unit) {
+            val res = relayServer.start()
+            res.onSuccess { shareUrl = it }.onFailure { startErr = it.message }
+            onDispose { relayServer.stop() }
+        }
+        val qrMatrix = remember(shareUrl) { shareUrl?.let { com.lx3.mfilm.ai.QrCodeMatrix.encode(it, quietZone = 2) } }
+
+        Dialog(onDismissRequest = { controller.showLanRelayDialog = false }) {
+            Column(
+                Modifier
+                    .width(440.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(StudioColors.PanelAlt)
+                    .border(1.dp, StudioColors.BorderStrong, RoundedCornerShape(10.dp))
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text("局域网暗房接力（手机 ↔ 电脑免云盘直传）", color = StudioColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                Text(
+                    "手机与电脑连入同一 Wi-Fi：可用手机版 CCD-Film「传给电脑」填入下方地址与 PIN（同步传原片 + 星标 + 配方），也可用手机相机直接扫码网页传图。",
+                    color = StudioColors.TextSecondary, fontSize = 11.5.sp, lineHeight = 16.sp
+                )
+                if (startErr != null) {
+                    Text("启动服务失败：$startErr", color = StudioColors.Danger, fontSize = 12.sp)
+                } else if (shareUrl != null && qrMatrix != null) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            Modifier
+                                .size(148.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color.White)
+                                .padding(8.dp)
+                        ) {
+                            Canvas(Modifier.fillMaxSize()) {
+                                val cell = minOf(size.width, size.height) / qrMatrix.size
+                                for (y in 0 until qrMatrix.size) {
+                                    for (x in 0 until qrMatrix.size) {
+                                        if (qrMatrix.modules[y * qrMatrix.size + x]) {
+                                            drawRect(
+                                                Color.Black,
+                                                topLeft = androidx.compose.ui.geometry.Offset(x * cell, y * cell),
+                                                size = androidx.compose.ui.geometry.Size(cell + 0.5f, cell + 0.5f)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("局域网地址", color = StudioColors.TextMuted, fontSize = 10.5.sp)
+                            Text("${relayServer.lanIp}:${relayServer.port}", color = StudioColors.Accent, fontSize = 14.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
+                            Text("6 位会话 PIN 码", color = StudioColors.TextMuted, fontSize = 10.5.sp)
+                            Text(relayServer.pin, color = StudioColors.TextPrimary, fontSize = 18.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
+                            OutlinedButton(
+                                onClick = {
+                                    Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(shareUrl!!), null)
+                                    controller.lastStatus = "已复制局域网接力链接"
+                                },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                            ) { Text("复制完整链接", fontSize = 11.sp) }
+                        }
+                    }
+                    Text(
+                        if (receivedList.isEmpty()) "等待手机传输…（接收目录：${relayServer.receiveDir.name}）"
+                        else "本次已接收 ${receivedList.size} 张：${receivedList.takeLast(3).joinToString("、")}",
+                        color = if (receivedList.isEmpty()) StudioColors.TextMuted else StudioColors.Accent,
+                        fontSize = 11.sp
+                    )
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedButton(
+                        enabled = relayServer.receiveDir.isDirectory,
+                        onClick = {
+                            vm.openSafCameraFolder(Uri(relayServer.receiveDir.absolutePath))
+                            controller.showLanRelayDialog = false
+                            controller.lastStatus = "已载入局域网接收目录"
+                        }
+                    ) { Text("在工作台打开接收目录", fontSize = 11.5.sp) }
+                    Button(onClick = { controller.showLanRelayDialog = false }) { Text("停止并关闭", fontSize = 12.sp) }
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -1163,6 +1320,7 @@ private fun StudioTopBar(
     onOpenSettings: () -> Unit,
     onOpenAiOptimize: () -> Unit,
     onOpenAiCommand: () -> Unit,
+    onOpenLanRelay: () -> Unit,
     onSwitchLegacy: () -> Unit
 ) {
     Row(
@@ -1278,7 +1436,8 @@ private fun StudioTopBar(
             StudioToolbarButton(Icons.Rounded.Compare, "对比", active = isComparing, enabled = activePhoto != null, onClick = onToggleCompare)
             if (activePhoto != null) StudioPillButton("AI 优化", false, onClick = onOpenAiOptimize)
             if (allPhotosCount > 0) StudioPillButton("一句话", false, onClick = onOpenAiCommand)
-            StudioToolbarButton(Icons.Outlined.VideoLibrary, "视频", onClick = onSwitchLegacy)
+            StudioPillButton("局域网接力", false, onClick = onOpenLanRelay)
+            StudioToolbarButton(Icons.Outlined.VideoLibrary, "实况/视频", onClick = onSwitchLegacy)
             StudioToolbarButton(Icons.Outlined.Settings, null, onClick = onOpenSettings)
             Spacer(Modifier.width(4.dp))
             Button(
@@ -1841,7 +2000,11 @@ private fun StudioEditCanvas(
                         modifier = Modifier.fillMaxSize()
                     )
                     val showWaist = editorState.settings.adjustments.waist > 0.005f
-                    if (controller.liquifyActive || showWaist) {
+                    val allFaces = editorState.face?.allFaces().orEmpty()
+                    val skippedFaces = editorState.settings.adjustments.safeSkippedFaceIndices
+                    val showFaceBoxes = !controller.liquifyActive && allFaces.isNotEmpty() &&
+                        (editorState.settings.adjustments.smooth > 0.005f || editorState.settings.adjustments.slim > 0.005f || editorState.settings.adjustments.jawTrim > 0.005f || skippedFaces.isNotEmpty())
+                    if (controller.liquifyActive || showWaist || showFaceBoxes) {
                         Canvas(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -1877,6 +2040,32 @@ private fun StudioEditCanvas(
                                                 }
                                             )
                                         }
+                                    } else if (showFaceBoxes) {
+                                        Modifier.pointerInput(bmp.width, bmp.height, allFaces, skippedFaces) {
+                                            val boxW = size.width.toFloat().coerceAtLeast(1f)
+                                            val boxH = size.height.toFloat().coerceAtLeast(1f)
+                                            val scale = minOf(boxW / bmp.width, boxH / bmp.height)
+                                            val imgW = bmp.width * scale
+                                            val imgH = bmp.height * scale
+                                            val offX = (boxW - imgW) * 0.5f
+                                            val offY = (boxH - imgH) * 0.5f
+                                            detectTapGestures { tap ->
+                                                val hitIdx = allFaces.indexOfFirst { f ->
+                                                    val cx = offX + f.x * imgW
+                                                    val cy = offY + (f.y + f.eyeSpan * 0.35f) * imgH
+                                                    val hw = maxOf(f.eyeSpan * imgW * 1.15f, 20f)
+                                                    val hh = maxOf(f.eyeSpan * imgW * 1.45f, 26f)
+                                                    tap.x in (cx - hw)..(cx + hw) && tap.y in (cy - hh)..(cy + hh)
+                                                }
+                                                if (hitIdx >= 0) {
+                                                    controller.vm.updateSettings { cur ->
+                                                        val curSkip = cur.adjustments.safeSkippedFaceIndices
+                                                        val next = if (hitIdx in curSkip) curSkip - hitIdx else curSkip + hitIdx
+                                                        cur.copy(adjustments = cur.adjustments.copy(skippedFaceIndices = next))
+                                                    }
+                                                }
+                                            }
+                                        }
                                     } else Modifier
                                 )
                         ) {
@@ -1887,6 +2076,28 @@ private fun StudioEditCanvas(
                             val imgH = bmp.height * scale
                             val offX = (boxW - imgW) * 0.5f
                             val offY = (boxH - imgH) * 0.5f
+                            if (showFaceBoxes) {
+                                allFaces.forEachIndexed { idx, f ->
+                                    val isSkipped = idx in skippedFaces
+                                    val cx = offX + f.x * imgW
+                                    val cy = offY + (f.y + f.eyeSpan * 0.32f) * imgH
+                                    val hw = maxOf(f.eyeSpan * imgW * 1.05f, 16f)
+                                    val hh = maxOf(f.eyeSpan * imgW * 1.32f, 20f)
+                                    val stroke = if (isSkipped) {
+                                        androidx.compose.ui.graphics.drawscope.Stroke(
+                                            2f,
+                                            pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(8f, 6f))
+                                        )
+                                    } else androidx.compose.ui.graphics.drawscope.Stroke(2.4f)
+                                    drawRoundRect(
+                                        color = if (isSkipped) Color.White.copy(alpha = 0.72f) else Color(0xFF35C47C),
+                                        topLeft = androidx.compose.ui.geometry.Offset(cx - hw, cy - hh),
+                                        size = androidx.compose.ui.geometry.Size(hw * 2f, hh * 2f),
+                                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(8f, 8f),
+                                        style = stroke
+                                    )
+                                }
+                            }
                             if (showWaist) {
                                 val wx = offX + editorState.settings.adjustments.waistX * imgW
                                 val wy = offY + editorState.settings.adjustments.waistY * imgH
@@ -2422,6 +2633,10 @@ private fun StudioRightInspector(
     var expPortrait by remember { mutableStateOf(false) }
     var expCrop by remember { mutableStateOf(false) }
     var filmCat by remember { mutableStateOf(FilmCategory.ALL) }
+    var showDesktopAiConfig by remember { mutableStateOf(false) }
+    val chatState by vm.chatState.collectAsState()
+    val aiConfig by vm.aiConfig.collectAsState()
+    val desktopThumbs by vm.thumbnails.collectAsState()
 
     Column(modifier) {
         // Right Panel Tab Strip
@@ -2441,6 +2656,98 @@ private fun StudioRightInspector(
             }
         }
 
+        if (controller.rightTab == RightInspectorTab.AI_CHAT) {
+            val session = chatState.activeSession
+            Column(
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .background(Color(0xFF101012))
+            ) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Box(Modifier.size(7.dp).clip(CircleShape).background(if (aiConfig.isConfigured) Color(0xFFE5392E) else Color(0xFF636369)))
+                        Text(
+                            session?.title ?: "暗房主理人",
+                            color = Color(0xFFF5F4F0),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "原片只读",
+                            color = Color(0xFF52C48A),
+                            fontSize = 10.sp
+                        )
+                        Text(
+                            "API设置",
+                            color = Color(0xFF9C9CA3),
+                            fontSize = 10.5.sp,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color(0x16FFFFFF))
+                                .clickable { showDesktopAiConfig = true }
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+                if (session?.safeCommits?.isNotEmpty() == true) {
+                    com.lx3.mfilm.ui.screens.FilmstripVersionRail(
+                        commits = session.safeCommits,
+                        headCommitId = session.headCommitId,
+                        onCheckout = vm::checkoutAiCommit,
+                        onRevert = vm::revertAiLastCommit,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+                com.lx3.mfilm.ui.screens.DarkroomChatConversationBody(
+                    session = session,
+                    isSending = chatState.isSending,
+                    statusText = chatState.statusText,
+                    activePhotoName = editorState.activePhoto?.baseName,
+                    activeFace = editorState.face,
+                    activeSettings = editorState.settings,
+                    projectPhotos = filtered,
+                    thumbnails = desktopThumbs,
+                    onRequestThumb = { vm.requestThumbnail(it) },
+                    compact = true,
+                    onSendMessage = { if (!aiConfig.isConfigured) showDesktopAiConfig = true else vm.sendChatMessage(it) },
+                    onStopGenerating = vm::stopChatGeneration,
+                    onRestoreSettings = vm::restoreChatSettingsSnapshot,
+                    onTweakParam = vm::tweakAiParam,
+                    onStripParam = vm::stripAiParam,
+                    onPreviewLook = vm::previewAiLookProposal,
+                    onAdoptLook = vm::adoptAiLookProposal,
+                    onToggleFaceRetouch = vm::toggleAiFaceRetouch,
+                    onToggleBatchItem = vm::toggleAiBatchProposalItem,
+                    onConfirmBatchPlan = vm::confirmAiBatchProposal,
+                    onRevertBatchCommit = vm::revertAiBatchCommit,
+                    onConfirmExportProposal = vm::confirmAiExportProposal,
+                    onConfirmExport = onExportCurrent,
+                    onOpenClipSheet = vm::clipAllVisiblePhotos,
+                    onToggleStyleRefPhoto = vm::toggleAiStyleRefPhoto,
+                    onTextInputFocusChanged = { controller.textInputActive = it },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            if (showDesktopAiConfig) {
+                com.lx3.mfilm.ui.screens.DeepSeekConfigDialog(
+                    config = aiConfig,
+                    onSave = { cfg -> vm.updateAiConfig { cfg }; showDesktopAiConfig = false },
+                    onTest = vm::testAiConnection,
+                    onDismiss = { showDesktopAiConfig = false }
+                )
+            }
+        } else {
         // Scrollable Tab Body
         Column(
             Modifier
@@ -2469,11 +2776,58 @@ private fun StudioRightInspector(
                         StudioSliderRow("亮度", a.brightness, -1f..1f) { v -> onUpdateSettings { it.copy(adjustments = it.adjustments.copy(brightness = v)) } }
                         StudioSliderRow("光感", a.brilliance, -1f..1f) { v -> onUpdateSettings { it.copy(adjustments = it.adjustments.copy(brilliance = v)) } }
                     }
-                    StudioSection("色彩与白平衡", expColor, { expColor = !expColor }) {
+                    StudioSection("色彩与白平衡", expColor, { expColor = !expColor },
+                        badge = if (!a.safeHsl.isNeutral()) "HSL" else null
+                    ) {
+                        var hslBand by remember { mutableStateOf(HslBand.ORANGE) }
                         StudioSliderRow("色温", s.warmth, -1f..1f) { v -> onUpdateSettings { it.copy(warmth = v) } }
                         StudioSliderRow("色调 (青/品)", s.tint, -1f..1f) { v -> onUpdateSettings { it.copy(tint = v) } }
                         StudioSliderRow("自然饱和度", a.vibrance, -1f..1f) { v -> onUpdateSettings { it.copy(adjustments = it.adjustments.copy(vibrance = v)) } }
                         StudioSliderRow("饱和度", a.saturation, -1f..1f) { v -> onUpdateSettings { it.copy(adjustments = it.adjustments.copy(saturation = v)) } }
+                        HorizontalDivider(color = StudioColors.Border, modifier = Modifier.padding(vertical = 4.dp))
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text("6 色 HSL 分色微调", color = StudioColors.TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                            if (!a.safeHsl.isNeutral()) {
+                                Text(
+                                    "重置",
+                                    color = StudioColors.Accent, fontSize = 10.5.sp,
+                                    modifier = Modifier.clickable {
+                                        onUpdateSettings { it.copy(adjustments = it.adjustments.copy(hsl = HslAdjustments())) }
+                                    }
+                                )
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.fillMaxWidth()) {
+                            HslBand.entries.forEach { band ->
+                                val sel = hslBand == band
+                                val mod = !a.safeHsl.channel(band).isNeutral()
+                                Row(
+                                    Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(5.dp))
+                                        .background(if (sel) StudioColors.AccentDim else StudioColors.PanelAlt)
+                                        .border(if (sel) 1.dp else 0.5.dp, if (sel) band.swatch else StudioColors.Border, RoundedCornerShape(5.dp))
+                                        .clickable { hslBand = band }
+                                        .padding(vertical = 4.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(Modifier.size(6.dp).clip(CircleShape).background(band.swatch))
+                                    Spacer(Modifier.width(3.dp))
+                                    Text(band.label, color = if (sel || mod) StudioColors.TextPrimary else StudioColors.TextMuted, fontSize = 9.5.sp, maxLines = 1)
+                                }
+                            }
+                        }
+                        val curCh = a.safeHsl.channel(hslBand)
+                        StudioSliderRow("${hslBand.label}·色相", curCh.hue, -1f..1f) { v ->
+                            onUpdateSettings { it.copy(adjustments = it.adjustments.copy(hsl = it.adjustments.safeHsl.withChannel(hslBand, curCh.copy(hue = v)))) }
+                        }
+                        StudioSliderRow("${hslBand.label}·饱和", curCh.sat, -1f..1f) { v ->
+                            onUpdateSettings { it.copy(adjustments = it.adjustments.copy(hsl = it.adjustments.safeHsl.withChannel(hslBand, curCh.copy(sat = v)))) }
+                        }
+                        StudioSliderRow("${hslBand.label}·明度", curCh.lum, -1f..1f) { v ->
+                            onUpdateSettings { it.copy(adjustments = it.adjustments.copy(hsl = it.adjustments.safeHsl.withChannel(hslBand, curCh.copy(lum = v)))) }
+                        }
                     }
                     StudioSection("细节与胶片质感", expDetail, { expDetail = !expDetail }) {
                         StudioSliderRow("清晰度", a.clarity, -1f..1f) { v -> onUpdateSettings { it.copy(adjustments = it.adjustments.copy(clarity = v)) } }
@@ -2484,6 +2838,27 @@ private fun StudioRightInspector(
                     StudioSection("人像与手动修身", expPortrait, { expPortrait = !expPortrait },
                         badge = if (a.smooth > 0f || a.slim > 0f || a.jawTrim > 0f || a.waist > 0f || a.safeLiquifyStrokes.isNotEmpty()) "已开" else null
                     ) {
+                        val allFaces = editorState.face?.allFaces().orEmpty()
+                        val skipped = a.safeSkippedFaceIndices
+                        if (allFaces.isNotEmpty()) {
+                            Text("点击切换合照人像（也可直接点画布绿框）：", color = StudioColors.TextMuted, fontSize = 10.sp)
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+                                items(allFaces.indices.toList()) { idx ->
+                                    val on = idx !in skipped
+                                    StudioPillButton(
+                                        if (on) "人像 ${idx + 1} ✓" else "人像 ${idx + 1} 跳过",
+                                        on,
+                                        horizontalPadding = 7.dp
+                                    ) {
+                                        onUpdateSettings {
+                                            val curSkip = it.adjustments.safeSkippedFaceIndices
+                                            val next = if (idx in curSkip) curSkip - idx else curSkip + idx
+                                            it.copy(adjustments = it.adjustments.copy(skippedFaceIndices = next))
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         StudioSliderRow("轻磨皮", a.smooth, 0f..1f) { v -> onUpdateSettings { it.copy(adjustments = it.adjustments.copy(smooth = v)) } }
                         StudioSliderRow("瘦脸", a.slim, 0f..1f) { v -> onUpdateSettings { it.copy(adjustments = it.adjustments.copy(slim = v)) } }
                         StudioSliderRow("收下颌", a.jawTrim, 0f..1f) { v -> onUpdateSettings { it.copy(adjustments = it.adjustments.copy(jawTrim = v)) } }
@@ -2646,6 +3021,22 @@ private fun StudioRightInspector(
                         StudioSliderRow("高光柔光", s.bloomScale, 0f..1.5f, 0f, formatValue = { "%.2f".format(it) }) { v -> onUpdateSettings { it.copy(bloomScale = v) } }
                         StudioSliderRow("镜头暗角", s.vignetteScale, 0f..2f, 1f, formatValue = { "%.2f".format(it) }) { v -> onUpdateSettings { it.copy(vignetteScale = v) } }
 
+                        Text("物理胶片漏光", color = StudioColors.TextSecondary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+                            items(LightLeakStyle.entries) { leak ->
+                                StudioPillButton(leak.label, s.safeLightLeakStyle == leak, horizontalPadding = 7.dp) {
+                                    onUpdateSettings {
+                                        val nextAmt = if (leak == LightLeakStyle.NONE) 0f
+                                        else if (it.lightLeakStrength < 0.05f) 0.55f else it.lightLeakStrength
+                                        it.copy(lightLeakStyle = leak, lightLeakStrength = nextAmt)
+                                    }
+                                }
+                            }
+                        }
+                        if (s.safeLightLeakStyle != LightLeakStyle.NONE) {
+                            StudioSliderRow("漏光强度", s.lightLeakStrength, 0f..1f, 0.55f) { v -> onUpdateSettings { it.copy(lightLeakStrength = v) } }
+                        }
+
                         Text("暗房印放相纸", color = StudioColors.TextSecondary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
                         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             PrintPaperProfile.entries.forEach { paper ->
@@ -2711,6 +3102,69 @@ private fun StudioRightInspector(
                                         controller.persist()
                                     }
                                     controller.lastStatus = res.getOrElse { "连拍检测失败：${it.message}" }
+                                }
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            StudioPillButton("拍立得拼图·棉纸", false, Modifier.weight(1f)) {
+                                val target = if (controller.selectedKeys.size > 1) {
+                                    allPhotos.filter { photoStableKey(it) in controller.selectedKeys }
+                                } else filtered
+                                val sharedExisting = controller.catalog.entries.mapValues { (_, e) ->
+                                    com.lx3.mfilm.settings.PhotoCatalogEntry(e.rating, e.excluded, e.group, e.note, e.settings, e.cube)
+                                }
+                                vm.exportPolaroidCollageFor(target, controller.activeFilter.displayName(), false, sharedExisting)
+                                controller.lastStatus = "正在生成暖棉纸拍立得拼图画报 PNG → Pictures/CCD-Film"
+                            }
+                            StudioPillButton("拍立得拼图·酒红", false, Modifier.weight(1f)) {
+                                val target = if (controller.selectedKeys.size > 1) {
+                                    allPhotos.filter { photoStableKey(it) in controller.selectedKeys }
+                                } else filtered
+                                val sharedExisting = controller.catalog.entries.mapValues { (_, e) ->
+                                    com.lx3.mfilm.settings.PhotoCatalogEntry(e.rating, e.excluded, e.group, e.note, e.settings, e.cube)
+                                }
+                                vm.exportPolaroidCollageFor(target, controller.activeFilter.displayName(), true, sharedExisting)
+                                controller.lastStatus = "正在生成深酒红拍立得拼图画报 PNG → Pictures/CCD-Film"
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            StudioPillButton("离线拉齐整组", false, Modifier.weight(1f)) {
+                                val target = if (controller.selectedKeys.size > 1) {
+                                    allPhotos.filter { photoStableKey(it) in controller.selectedKeys }
+                                } else filtered
+                                val sharedExisting = controller.catalog.entries.mapValues { (_, e) ->
+                                    com.lx3.mfilm.settings.PhotoCatalogEntry(e.rating, e.excluded, e.group, e.note, e.settings, e.cube)
+                                }
+                                scope.launch {
+                                    controller.lastStatus = "正在离线分析整组曝光与色温..."
+                                    val res = vm.balanceGroupExposureAndWb(target, sharedExisting, s) { updates ->
+                                        val nextEntries = controller.catalog.entries.toMutableMap()
+                                        for ((k, e) in updates) {
+                                            nextEntries[k] = PhotoCatalogEntry(e.rating, e.excluded, e.group, e.note, e.settings, e.cube)
+                                        }
+                                        controller.catalog = controller.catalog.copy(entries = nextEntries)
+                                        controller.persist()
+                                    }
+                                    controller.lastStatus = res.getOrElse { "拉齐失败：${it.message}" }
+                                }
+                            }
+                            StudioPillButton("离线配卷推荐", false, Modifier.weight(1f)) {
+                                scope.launch {
+                                    val res = vm.recommendLocalFilmsForActive()
+                                    res.onSuccess { list ->
+                                        val top = list.firstOrNull()
+                                        if (top != null) {
+                                            onUpdateSettings { cur ->
+                                                cur.copy(
+                                                    filmIndex = top.stock.index,
+                                                    exposureEv = (cur.exposureEv + top.suggestedEv).coerceIn(-4f, 4f),
+                                                    warmth = (cur.warmth + top.suggestedWarmth).coerceIn(-1f, 1f)
+                                                )
+                                            }
+                                            val alt = list.drop(1).joinToString(" / ") { it.stock.shortName }
+                                            controller.lastStatus = "已套用离线首选「${top.stock.displayName}」（${top.reason}）· 备选：$alt"
+                                        }
+                                    }.onFailure { controller.lastStatus = "推荐失败：${it.message}" }
                                 }
                             }
                         }
@@ -2825,7 +3279,9 @@ private fun StudioRightInspector(
                         }
                     }
                 }
+                RightInspectorTab.AI_CHAT -> Unit
             }
+        }
         }
 
         // ---- Sticky Bottom Export Bar ----

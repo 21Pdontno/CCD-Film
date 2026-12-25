@@ -5,6 +5,7 @@ import com.lx3.mfilm.model.LiquifyStroke
 import com.lx3.mfilm.model.PhotoAdjustments
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.animation.AnimatedVisibility
@@ -120,6 +121,8 @@ import com.lx3.mfilm.model.FilmCategory
 import com.lx3.mfilm.model.FilmFrameStyle
 import com.lx3.mfilm.model.FilmSceneTags
 import com.lx3.mfilm.model.FilmStock
+import com.lx3.mfilm.model.HslBand
+import com.lx3.mfilm.model.LightLeakStyle
 import com.lx3.mfilm.model.PrintPaperProfile
 import com.lx3.mfilm.ui.EditorPanelMode
 import com.lx3.mfilm.ui.EditorUiState
@@ -168,10 +171,12 @@ fun EditorScreen(
     onSetRating: (Int) -> Unit = {},
     onToggleExcluded: () -> Unit = {},
     onOpenAiOptimize: () -> Unit = {},
+    onOpenAiChat: () -> Unit = {},
     onApplyCameraRescue: () -> Unit = {},
     onExportExposureStrip: () -> Unit = {},
     onExportFilmStrip: () -> Unit = {},
     onExportRecipeCard: (FilmRecipe) -> Unit = {},
+    onRecommendLocalFilms: suspend () -> Result<List<com.lx3.mfilm.ai.PhotoAnalyzer.LocalFilmRecommendation>> = { Result.success(emptyList()) },
     onExport: () -> Unit
 ) {
     var naming by remember { mutableStateOf(false) }
@@ -179,6 +184,41 @@ fun EditorScreen(
     var showFilmQuickMenu by remember { mutableStateOf(false) }
     var showImportDialog by remember { mutableStateOf(false) }
     var renamingRecipe by remember { mutableStateOf<FilmRecipe?>(null) }
+    var localRecs by remember { mutableStateOf<List<com.lx3.mfilm.ai.PhotoAnalyzer.LocalFilmRecommendation>?>(null) }
+    val editorScope = rememberCoroutineScope()
+    localRecs?.let { recs ->
+        AlertDialog(
+            onDismissRequest = { localRecs = null },
+            title = { Text("本地智能配卷推荐（离线零费用）") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    recs.forEach { rec ->
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = DarkroomColors.BgRaised,
+                            border = BorderStroke(0.8.dp, DarkroomColors.AmberAccent.copy(alpha = 0.45f)),
+                            modifier = Modifier.fillMaxWidth().clickable {
+                                onUpdateSettings { cur ->
+                                    cur.copy(
+                                        filmIndex = rec.stock.index,
+                                        exposureEv = (cur.exposureEv + rec.suggestedEv).coerceIn(-4f, 4f),
+                                        warmth = (cur.warmth + rec.suggestedWarmth).coerceIn(-1f, 1f)
+                                    )
+                                }
+                                localRecs = null
+                            }
+                        ) {
+                            Column(Modifier.padding(10.dp)) {
+                                Text(rec.stock.displayName, color = DarkroomColors.AmberAccent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                Text(rec.reason, color = DarkroomColors.TextSecondary, fontSize = 11.sp)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { localRecs = null }) { Text("关闭") } }
+        )
+    }
     if (naming) RecipeNameDialog("保存为配方", "", onSaveRecipe) { naming = false }
     renamingRecipe?.let { r ->
         RecipeNameDialog("重命名配方", r.name, { onRenameRecipe(r.id, it) }) { renamingRecipe = null }
@@ -211,6 +251,7 @@ fun EditorScreen(
     val composingCrop = state.panelMode == EditorPanelMode.ADJUST && section == "构图"
     val inLiquifyMode = liquifyActive && state.panelMode == EditorPanelMode.ADJUST && section == "人像" && !state.isImmersiveMode
     val showWaistAnchor = state.panelMode == EditorPanelMode.ADJUST && section == "人像" && state.settings.adjustments.waist > 0.005f && !state.isImmersiveMode
+    val showFaceOverlay = state.panelMode == EditorPanelMode.ADJUST && section == "人像" && state.face != null && !state.isImmersiveMode && !inLiquifyMode
     val swipeThresholdPx = with(density) { 56.dp.toPx() }
     androidx.compose.runtime.LaunchedEffect(composingCrop, inLiquifyMode) { if (composingCrop || inLiquifyMode) { zoomScale=1f; panX=0f; panY=0f } }
     val animatedSwipeX by animateFloatAsState(
@@ -248,9 +289,15 @@ fun EditorScreen(
                 .pointerInput(state.activePhoto?.id, state.activePhotoIndex, state.totalCameraPhotos, composingCrop, framed, inLiquifyMode) {
                     if (inLiquifyMode) return@pointerInput
                     awaitEachGesture {
-                        awaitFirstDown(requireUnconsumed = false)
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val downTime = down.uptimeMillis
+                        val nx = down.position.x / size.width.coerceAtLeast(1)
+                        val ny = down.position.y / size.height.coerceAtLeast(1)
+                        val isCenterDown = nx in 0.15f..0.85f && ny in 0.15f..0.85f
                         var dragAccumX = 0f
+                        var totalMove = 0f
                         var didMultiTouch = false
+                        var isFramePanning = false
                         do {
                             val event = awaitPointerEvent()
                             val pressedCount = event.changes.count { it.pressed }
@@ -269,6 +316,7 @@ fun EditorScreen(
                                 }
                             } else if (pressedCount >= 2) {
                                 didMultiTouch = true
+                                isFramePanning = false
                                 val zoomChange = event.calculateZoom()
                                 val panChange = event.calculatePan()
                                 val nextScale = (zoomScale * zoomChange).coerceIn(1f, 4f)
@@ -284,8 +332,35 @@ fun EditorScreen(
                                 swipeDragX = 0f
                                 event.changes.forEach { it.consume() }
                             } else if (pressedCount == 1 && !didMultiTouch) {
+                                val change = event.changes.firstOrNull { it.pressed }
                                 val panChange = event.calculatePan()
-                                if (zoomScale > 1.02f) {
+                                val stepDist = kotlin.math.hypot(panChange.x, panChange.y)
+                                if (framed && isCenterDown && zoomScale <= 1.02f && !isFramePanning && change != null) {
+                                    val heldMs = change.uptimeMillis - downTime
+                                    if (totalMove < viewConfiguration.touchSlop && heldMs >= viewConfiguration.longPressTimeoutMillis) {
+                                        isFramePanning = true
+                                        swipeDragX = 0f
+                                        dragAccumX = 0f
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    }
+                                }
+                                totalMove += stepDist
+                                if (isFramePanning) {
+                                    val dx = 2f * panChange.x / size.width.coerceAtLeast(1)
+                                    val dy = 2f * panChange.y / size.height.coerceAtLeast(1)
+                                    if (dx != 0f || dy != 0f) {
+                                        onUpdateSettings { settings ->
+                                            val a = settings.adjustments
+                                            settings.copy(
+                                                adjustments = a.copy(
+                                                    frameX = (a.frameX + dx).coerceIn(-1f, 1f),
+                                                    frameY = (a.frameY + dy).coerceIn(-1f, 1f)
+                                                )
+                                            )
+                                        }
+                                    }
+                                    event.changes.forEach { it.consume() }
+                                } else if (zoomScale > 1.02f) {
                                     val maxPanX = size.width * (zoomScale - 1f) * 0.5f
                                     val maxPanY = size.height * (zoomScale - 1f) * 0.5f
                                     panX = (panX + panChange.x).coerceIn(-maxPanX, maxPanX)
@@ -303,7 +378,7 @@ fun EditorScreen(
                             }
                         } while (event.changes.any { it.pressed })
 
-                        if (!didMultiTouch && zoomScale <= 1.02f && state.totalCameraPhotos > 1) {
+                        if (!didMultiTouch && !isFramePanning && zoomScale <= 1.02f && state.totalCameraPhotos > 1) {
                             if (dragAccumX < -swipeThresholdPx && state.activePhotoIndex < state.totalCameraPhotos - 1) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onNavigatePhoto(1)
@@ -353,7 +428,9 @@ fun EditorScreen(
                         contentScale = ContentScale.Fit,
                         modifier = Modifier.fillMaxSize()
                     )
-                    if (inLiquifyMode || showWaistAnchor) {
+                    if (inLiquifyMode || showWaistAnchor || showFaceOverlay) {
+                        val allFaces = state.face?.allFaces().orEmpty()
+                        val skippedFaces = state.settings.adjustments.safeSkippedFaceIndices
                         Canvas(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -400,6 +477,33 @@ fun EditorScreen(
                                                 }
                                             )
                                         }
+                                    } else if (showFaceOverlay && allFaces.size >= 1) {
+                                        Modifier.pointerInput(bmp.width, bmp.height, allFaces, skippedFaces) {
+                                            val boxW = size.width.toFloat().coerceAtLeast(1f)
+                                            val boxH = size.height.toFloat().coerceAtLeast(1f)
+                                            val scale = minOf(boxW / bmp.width, boxH / bmp.height)
+                                            val imgW = bmp.width * scale
+                                            val imgH = bmp.height * scale
+                                            val offX = (boxW - imgW) * 0.5f
+                                            val offY = (boxH - imgH) * 0.5f
+                                            detectTapGestures { tap ->
+                                                val hitIdx = allFaces.indexOfFirst { f ->
+                                                    val cx = offX + f.x * imgW
+                                                    val cy = offY + (f.y + f.eyeSpan * 0.35f) * imgH
+                                                    val hw = maxOf(f.eyeSpan * imgW * 1.15f, 26f)
+                                                    val hh = maxOf(f.eyeSpan * imgW * 1.45f, 32f)
+                                                    tap.x in (cx - hw)..(cx + hw) && tap.y in (cy - hh)..(cy + hh)
+                                                }
+                                                if (hitIdx >= 0) {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    onUpdateSettings { cur ->
+                                                        val curSkip = cur.adjustments.safeSkippedFaceIndices
+                                                        val next = if (hitIdx in curSkip) curSkip - hitIdx else curSkip + hitIdx
+                                                        cur.copy(adjustments = cur.adjustments.copy(skippedFaceIndices = next))
+                                                    }
+                                                }
+                                            }
+                                        }
                                     } else Modifier
                                 )
                         ) {
@@ -410,6 +514,25 @@ fun EditorScreen(
                             val imgH = bmp.height * scale
                             val offX = (boxW - imgW) * 0.5f
                             val offY = (boxH - imgH) * 0.5f
+                            if (showFaceOverlay) {
+                                allFaces.forEachIndexed { idx, f ->
+                                    val isSkipped = idx in skippedFaces
+                                    val cx = offX + f.x * imgW
+                                    val cy = offY + (f.y + f.eyeSpan * 0.32f) * imgH
+                                    val hw = maxOf(f.eyeSpan * imgW * 1.05f, 18f)
+                                    val hh = maxOf(f.eyeSpan * imgW * 1.32f, 22f)
+                                    val stroke = if (isSkipped) {
+                                        Stroke(2.2f, pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(8f, 6f)))
+                                    } else Stroke(2.6f)
+                                    drawRoundRect(
+                                        color = if (isSkipped) Color.White.copy(alpha = 0.72f) else Color(0xFF35C47C),
+                                        topLeft = Offset(cx - hw, cy - hh),
+                                        size = androidx.compose.ui.geometry.Size(hw * 2f, hh * 2f),
+                                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(10f, 10f),
+                                        style = stroke
+                                    )
+                                }
+                            }
                             if (showWaistAnchor) {
                                 val wx = offX + state.settings.adjustments.waistX * imgW
                                 val wy = offY + state.settings.adjustments.waistY * imgH
@@ -625,13 +748,13 @@ fun EditorScreen(
                 }
                 Spacer(Modifier.width(4.dp))
                 IconButton(
-                    onClick = onOpenAiOptimize,
+                    onClick = onOpenAiChat,
                     enabled = state.previewBitmap != null && !state.isLoadingPhoto,
                     modifier = Modifier.size(34.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.AutoAwesome,
-                        contentDescription = "AI 一键优化",
+                        contentDescription = "AI 暗房对话",
                         tint = if (state.previewBitmap != null) DarkroomColors.AmberAccent else DarkroomColors.TextMuted,
                         modifier = Modifier.size(18.dp)
                     )
@@ -1018,6 +1141,12 @@ fun EditorScreen(
             onApplyCameraRescue = onApplyCameraRescue,
             onExportExposureStrip = onExportExposureStrip,
             onExportFilmStrip = onExportFilmStrip,
+            onRecommendLocal = {
+                showRecipeSheet = false
+                editorScope.launch {
+                    onRecommendLocalFilms().onSuccess { if (it.isNotEmpty()) localRecs = it }
+                }
+            },
             onDelete = onDeleteRecipe,
             onDismiss = { showRecipeSheet = false }
         )
@@ -1043,6 +1172,7 @@ private fun EditorRecipeSheet(
     onApplyCameraRescue: () -> Unit,
     onExportExposureStrip: () -> Unit,
     onExportFilmStrip: () -> Unit,
+    onRecommendLocal: () -> Unit = {},
     onDelete: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -1101,23 +1231,29 @@ private fun EditorRecipeSheet(
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                 OutlinedButton(
+                    onClick = { onRecommendLocal(); onDismiss() },
+                    enabled = canSave,
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 5.dp)
+                ) { Text("离线配卷", color = DarkroomColors.AmberAccent, fontSize = 10.5.sp) }
+                OutlinedButton(
                     onClick = { onApplyCameraRescue(); onDismiss() },
                     enabled = canSave,
                     modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 5.dp)
-                ) { Text("CCD 救赎", color = DarkroomColors.AmberAccent, fontSize = 11.sp) }
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 5.dp)
+                ) { Text("CCD 救赎", color = DarkroomColors.TextPrimary, fontSize = 10.5.sp) }
                 OutlinedButton(
                     onClick = { onExportExposureStrip(); onDismiss() },
                     enabled = canSave,
                     modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 5.dp)
-                ) { Text("曝光试纸条", color = DarkroomColors.TextPrimary, fontSize = 11.sp) }
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 5.dp)
+                ) { Text("曝光条", color = DarkroomColors.TextPrimary, fontSize = 10.5.sp) }
                 OutlinedButton(
                     onClick = { onExportFilmStrip(); onDismiss() },
                     enabled = canSave,
                     modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 5.dp)
-                ) { Text("胶卷试纸条", color = DarkroomColors.TextPrimary, fontSize = 11.sp) }
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 5.dp)
+                ) { Text("胶卷条", color = DarkroomColors.TextPrimary, fontSize = 10.5.sp) }
             }
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                 Text(
@@ -1739,6 +1875,47 @@ private fun OpticsAndPaperPanel(
             onValueChange = { v -> onUpdateSettings { it.copy(grainSize = v) } }
         )
 
+        Spacer(Modifier.height(6.dp))
+        Text("物理漏光", color = DarkroomColors.TextSecondary, fontSize = 11.sp)
+        Spacer(Modifier.height(5.dp))
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(LightLeakStyle.entries) { leak ->
+                val active = settings.safeLightLeakStyle == leak
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (active) DarkroomColors.AmberDim else DarkroomColors.BgRaised,
+                    border = BorderStroke(
+                        1.dp,
+                        if (active) DarkroomColors.AmberAccent else DarkroomColors.BorderHairline
+                    ),
+                    modifier = Modifier.springBounceClick {
+                        onUpdateSettings {
+                            val nextStrength = if (leak == LightLeakStyle.NONE) 0f
+                            else if (it.lightLeakStrength < 0.05f) 0.55f else it.lightLeakStrength
+                            it.copy(lightLeakStyle = leak, lightLeakStrength = nextStrength)
+                        }
+                    }
+                ) {
+                    Text(
+                        text = leak.label,
+                        color = if (active) DarkroomColors.AmberAccent else DarkroomColors.TextPrimary,
+                        fontSize = 11.sp,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                }
+            }
+        }
+        if (settings.safeLightLeakStyle != LightLeakStyle.NONE) {
+            CompactSliderRow(
+                label = "漏光强度",
+                valueText = "${(settings.lightLeakStrength * 100).roundToInt()}%",
+                value = settings.lightLeakStrength,
+                defaultValue = 0.55f,
+                range = 0f..1f,
+                onValueChange = { v -> onUpdateSettings { it.copy(lightLeakStrength = v) } }
+            )
+        }
+
         Row(
             modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -1902,10 +2079,61 @@ private fun AdjustmentPanel(
                     CompactSliderRow("光感", (a.brilliance*100).roundToInt().toString(), a.brilliance, 0f, -1f..1f) { v -> change { copy(brilliance=v) } }
                 }
                 "色彩" -> {
+                    var activeBand by remember { mutableStateOf(HslBand.ORANGE) }
                     CompactSliderRow("色温", String.format("%+.0f", state.settings.warmth * 100f), state.settings.warmth, 0f, -1f..1f) { v -> update { it.copy(warmth = v) } }
                     CompactSliderRow("色调 青/品", String.format("%+.0f", state.settings.tint * 100f), state.settings.tint, 0f, -1f..1f) { v -> update { it.copy(tint = v) } }
                     CompactSliderRow("自然饱和度", (a.vibrance*100).roundToInt().toString(), a.vibrance, 0f, -1f..1f) { v -> change { copy(vibrance=v) } }
                     CompactSliderRow("饱和度", (a.saturation*100).roundToInt().toString(), a.saturation, 0f, -1f..1f) { v -> change { copy(saturation=v) } }
+                    Spacer(Modifier.height(6.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        Text("HSL 分色", color = DarkroomColors.TextSecondary, fontSize = 11.sp, modifier = Modifier.weight(1f))
+                        if (!a.safeHsl.isNeutral()) {
+                            Text(
+                                "重置分色",
+                                color = DarkroomColors.AmberAccent,
+                                fontSize = 10.sp,
+                                modifier = Modifier.clickable { change { copy(hsl = com.lx3.mfilm.model.HslAdjustments()) } }
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(5.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.fillMaxWidth()) {
+                        HslBand.entries.forEach { band ->
+                            val sel = activeBand == band
+                            val mod = !a.safeHsl.channel(band).isNeutral()
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (sel) DarkroomColors.AmberDim else DarkroomColors.BgRaised,
+                                border = BorderStroke(if (sel) 1.dp else 0.7.dp, if (sel) band.swatch else DarkroomColors.BorderHairline),
+                                modifier = Modifier.weight(1f).clickable { activeBand = band }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(vertical = 5.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(Modifier.size(7.dp).clip(CircleShape).background(band.swatch))
+                                    Spacer(Modifier.width(3.dp))
+                                    Text(
+                                        band.label,
+                                        color = if (sel || mod) DarkroomColors.TextPrimary else DarkroomColors.TextMuted,
+                                        fontSize = 10.sp,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    val ch = a.safeHsl.channel(activeBand)
+                    CompactSliderRow("色相", String.format("%+.0f", ch.hue * 100f), ch.hue, 0f, -1f..1f) { v ->
+                        change { copy(hsl = safeHsl.withChannel(activeBand, ch.copy(hue = v))) }
+                    }
+                    CompactSliderRow("饱和度", String.format("%+.0f", ch.sat * 100f), ch.sat, 0f, -1f..1f) { v ->
+                        change { copy(hsl = safeHsl.withChannel(activeBand, ch.copy(sat = v))) }
+                    }
+                    CompactSliderRow("明度", String.format("%+.0f", ch.lum * 100f), ch.lum, 0f, -1f..1f) { v ->
+                        change { copy(hsl = safeHsl.withChannel(activeBand, ch.copy(lum = v))) }
+                    }
                 }
                 "质感" -> {
                     CompactSliderRow("清晰度", (a.clarity*100).roundToInt().toString(), a.clarity, 0f, -1f..1f) { v -> change { copy(clarity=v) } }
@@ -1915,6 +2143,40 @@ private fun AdjustmentPanel(
                 }
                 "人像" -> {
                     if(state.face != null) {
+                        val allFaces = state.face.allFaces()
+                        val skipped = a.safeSkippedFaceIndices
+                        if (allFaces.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text("选脸 (${allFaces.size - skipped.size}/${allFaces.size})", color = DarkroomColors.TextSecondary, fontSize = 11.sp)
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.weight(1f)) {
+                                    items(allFaces.indices.toList()) { idx ->
+                                        val isSkipped = idx in skipped
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = if (!isSkipped) Color(0xFF1A3A2A) else DarkroomColors.BgRaised,
+                                            border = BorderStroke(1.dp, if (!isSkipped) Color(0xFF35C47C) else DarkroomColors.BorderHairline),
+                                            modifier = Modifier.clickable {
+                                                change {
+                                                    val next = if (idx in safeSkippedFaceIndices) safeSkippedFaceIndices - idx else safeSkippedFaceIndices + idx
+                                                    copy(skippedFaceIndices = next)
+                                                }
+                                            }
+                                        ) {
+                                            Text(
+                                                text = if (!isSkipped) "人像 ${idx + 1} ✓" else "人像 ${idx + 1} 跳过",
+                                                color = if (!isSkipped) Color(0xFF6CE8A7) else DarkroomColors.TextMuted,
+                                                fontSize = 10.sp,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         CompactSliderRow("轻磨皮", (a.smooth*100).roundToInt().toString(), a.smooth, 0f, 0f..1f) { v -> change { copy(smooth=v) } }
                         CompactSliderRow("瘦脸", (a.slim*100).roundToInt().toString(), a.slim, 0f, 0f..1f) { v -> change { copy(slim=v) } }
                         CompactSliderRow("收下颌", (a.jawTrim*100).roundToInt().toString(), a.jawTrim, 0f, 0f..1f) { v -> change { copy(jawTrim=v) } }

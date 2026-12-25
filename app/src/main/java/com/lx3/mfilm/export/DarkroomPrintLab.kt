@@ -151,13 +151,14 @@ object DarkroomPrintLab {
         subtitle: String
     ): Result<Uri> {
         if (strips.isEmpty()) return Result.failure(IllegalArgumentException("至少需要 1 个样段"))
+        val capped = strips.take(12)
         val tileW = 280
         val tileH = 370
         val pad = 34
         val gap = 10
         val headerH = 100
         val footerH = 62
-        val outW = pad * 2 + strips.size * tileW + (strips.size - 1) * gap
+        val outW = pad * 2 + capped.size * tileW + (capped.size - 1) * gap
         val outH = headerH + tileH + footerH
         val out = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
         return try {
@@ -177,7 +178,7 @@ object DarkroomPrintLab {
             val bmpP = Paint(Paint.FILTER_BITMAP_FLAG)
             c.drawText(title, pad.toFloat(), 58f, titleP)
             c.drawText(subtitle, pad.toFloat(), 82f, subP)
-            for ((idx, pair) in strips.withIndex()) {
+            for ((idx, pair) in capped.withIndex()) {
                 val x = pad + idx * (tileW + gap)
                 drawCover(c, pair.second, RectF(x.toFloat(), headerH.toFloat(), (x + tileW).toFloat(), (headerH + tileH).toFloat()), bmpP)
                 c.drawText(pair.first, x + tileW / 2f, (headerH + tileH + 26).toFloat(), amberP)
@@ -262,6 +263,80 @@ object DarkroomPrintLab {
             c.drawText("扫码或粘贴 CCDFILM2: 导入", qrX + qrBox / 2f, qrY + qrBox + 38f, lblP)
             val safe = recipe.name.replace(Regex("[^A-Za-z0-9_\\-]"), "_").take(24).ifBlank { "recipe" }
             savePngToGallery(context, out, "CCD_Recipe_${safe}.png")
+        } finally {
+            out.recycle()
+        }
+    }
+
+    /**
+     * Editorial Polaroid 2x2 / 3x3 scrapbook collage board (warm cotton paper or deep burgundy linen)
+     * ready to post on Xiaohongshu / Moments.
+     */
+    fun exportPolaroidCollage(
+        context: Context,
+        items: List<ContactSheetItem>,
+        title: String,
+        burgundyBackdrop: Boolean = false
+    ): Result<Uri> {
+        if (items.isEmpty()) return Result.failure(IllegalArgumentException("至少需要 1 张照片"))
+        val capped = items.take(9)
+        val cols = if (capped.size <= 4) 2 else 3
+        val rows = ceil(capped.size / cols.toDouble()).toInt()
+        val cardW = 420
+        val cardH = 510
+        val imgPad = 24
+        val imgW = cardW - imgPad * 2
+        val imgH = 380
+        val outerPad = 64
+        val gap = 34
+        val headerH = 128
+        val footerH = 74
+        val outW = outerPad * 2 + cols * cardW + (cols - 1) * gap
+        val outH = headerH + rows * cardH + (rows - 1) * gap + footerH
+
+        val out = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+        return try {
+            val c = Canvas(out)
+            c.drawColor(if (burgundyBackdrop) Color.rgb(66, 20, 24) else Color.rgb(245, 239, 228))
+            val inkMain = if (burgundyBackdrop) Color.rgb(247, 241, 229) else Color.rgb(30, 25, 22)
+            val inkSub = if (burgundyBackdrop) Color.rgb(233, 185, 123) else Color.rgb(182, 58, 50)
+
+            val titleP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = inkMain; textSize = 38f; typeface = Typeface.SERIF }
+            val metaP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = inkSub; textSize = 15f; typeface = Typeface.MONOSPACE }
+            val shadowP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(if (burgundyBackdrop) 110 else 36, 18, 12, 8) }
+            val paperP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(252, 250, 244) }
+            val tapeP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(215, 235, 221, 191) }
+            val capP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(42, 36, 32); textSize = 20f; typeface = Typeface.SERIF }
+            val tagP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(182, 58, 50); textSize = 13f; typeface = Typeface.MONOSPACE; textAlign = Paint.Align.RIGHT }
+            val bmpP = Paint(Paint.FILTER_BITMAP_FLAG)
+
+            c.drawText(title, outerPad.toFloat(), 74f, titleP)
+            val stamp = SimpleDateFormat("yyyy.MM.dd", Locale.US).format(Date())
+            c.drawText("CCD-FILM POLAROID COLLAGE · ${capped.size} PRINTS · $stamp", outerPad.toFloat(), 104f, metaP)
+
+            val tilts = floatArrayOf(-1.6f, 1.4f, -1.1f, 1.5f, -0.8f, 1.3f, -1.4f, 0.9f, -1.2f)
+            for ((idx, item) in capped.withIndex()) {
+                val col = idx % cols
+                val row = idx / cols
+                val x = outerPad + col * (cardW + gap)
+                val y = headerH + row * (cardH + gap)
+                c.save()
+                c.rotate(tilts[idx % tilts.size], x + cardW / 2f, y + cardH / 2f)
+                c.drawRoundRect(RectF(x + 8f, y + 12f, x + cardW + 8f, y + cardH + 12f), 6f, 6f, shadowP)
+                c.drawRoundRect(RectF(x.toFloat(), y.toFloat(), (x + cardW).toFloat(), (y + cardH).toFloat()), 5f, 5f, paperP)
+                drawCover(c, item.bitmap, RectF((x + imgPad).toFloat(), (y + imgPad).toFloat(), (x + imgPad + imgW).toFloat(), (y + imgPad + imgH).toFloat()), bmpP)
+                // Washi tape accent on top edge
+                c.drawRect(RectF(x + cardW / 2f - 42f, y - 10f, x + cardW / 2f + 42f, y + 14f), tapeP)
+                c.drawText(item.label.take(16), (x + imgPad).toFloat(), (y + imgPad + imgH + 46).toFloat(), capP)
+                val starStr = if (item.rating > 0) "★".repeat(item.rating) else String.format(Locale.US, "%02dA", idx + 1)
+                c.drawText(starStr, (x + cardW - imgPad).toFloat(), (y + imgPad + imgH + 46).toFloat(), tagP)
+                c.restore()
+            }
+
+            metaP.textAlign = Paint.Align.CENTER
+            c.drawText("CCD-FILM · OFFLINE ANALOG DARKROOM", outW / 2f, (outH - 26).toFloat(), metaP)
+            val fileStamp = SimpleDateFormat("MMdd_HHmmss", Locale.US).format(Date())
+            savePngToGallery(context, out, "CCD_PolaroidCollage_$fileStamp.png")
         } finally {
             out.recycle()
         }

@@ -184,12 +184,13 @@ class CameraUsbManager(private val context: Context) {
     fun register(onDeviceReady: (UsbDevice) -> Unit) {
         onPermissionGrantedCallback = onDeviceReady
         if (receiverRegistered) return
-        val filter = IntentFilter().apply {
-            addAction(ACTION_USB_PERMISSION)
+        val systemFilter = IntentFilter().apply {
             addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
             addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
         }
-        ContextCompat.registerReceiver(context, usbReceiver, filter, ContextCompat.RECEIVER_EXPORTED)
+        val permFilter = IntentFilter(ACTION_USB_PERMISSION)
+        ContextCompat.registerReceiver(context, usbReceiver, systemFilter, ContextCompat.RECEIVER_EXPORTED)
+        ContextCompat.registerReceiver(context, usbReceiver, permFilter, ContextCompat.RECEIVER_NOT_EXPORTED)
         receiverRegistered = true
     }
 
@@ -671,17 +672,20 @@ class CameraUsbManager(private val context: Context) {
     private fun parseRw2JpgFromRawRange(header: ByteArray, validLen: Int): Pair<Int, Int>? {
         if (validLen < 32) return null
         if (header[0] != 0x49.toByte() || header[1] != 0x49.toByte() || readLe16(header, 2) != 0x0055) return null
-        val ifdOff = readLe32(header, 4)
-        if (ifdOff < 8 || ifdOff + 2 >= validLen) return null
-        val count = readLe16(header, ifdOff)
+        val ifdOff = readLe32(header, 4).toLong() and 0xFFFFFFFFL
+        if (ifdOff < 8L || ifdOff + 2L >= validLen.toLong()) return null
+        val count = readLe16(header, ifdOff.toInt())
         for (i in 0 until count) {
-            val e = ifdOff + 2 + i * 12
-            if (e + 12 > validLen) break
+            val eLong = ifdOff + 2L + i.toLong() * 12L
+            if (eLong + 12L > validLen.toLong()) break
+            val e = eLong.toInt()
             val tag = readLe16(header, e)
             if (tag == 0x002E) {
-                val len = readLe32(header, e + 4)
-                val off = readLe32(header, e + 8)
-                if (off > 0 && len in 4096..4_000_000) return off to len
+                val len = readLe32(header, e + 4).toLong() and 0xFFFFFFFFL
+                val off = readLe32(header, e + 8).toLong() and 0xFFFFFFFFL
+                if (off > 0L && off < Int.MAX_VALUE.toLong() && len in 4096L..4_000_000L) {
+                    return off.toInt() to len.toInt()
+                }
             }
         }
         return null
@@ -739,7 +743,7 @@ class CameraUsbManager(private val context: Context) {
                         }
                     }.getOrNull() ?: return@withContext null
                     val rw2Range = parseRw2JpgFromRawRange(buf.first, buf.second)
-                    val jpegBytes = if (rw2Range != null && rw2Range.first + rw2Range.second <= buf.second) {
+                    val jpegBytes = if (rw2Range != null && rw2Range.first.toLong() + rw2Range.second.toLong() <= buf.second.toLong()) {
                         buf.first.copyOfRange(rw2Range.first, rw2Range.first + rw2Range.second)
                     } else {
                         sliceLargestJpeg(buf.first, buf.second)

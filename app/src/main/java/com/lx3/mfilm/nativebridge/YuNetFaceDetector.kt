@@ -167,13 +167,14 @@ object YuNetFaceDetector {
             } else bgr
 
             val invScale = (origW.toFloat() / workMat.cols().toFloat())
-            // Pass 1: high-recall detection with low false-positive threshold
-            var found = runPass(modelPath, workMat, 0.58f, invScale)
+            val minFacePx = max(12f, min(origW, origH) * 0.018f)
+            // Pass 1: high-precision detection eliminating tire/wheel/background false positives
+            var found = runPass(modelPath, workMat, 0.72f, invScale, minFacePx)
             if (found.isEmpty()) {
                 // Pass 2: Lab-CLAHE adaptive contrast enhancement for dark/backlit/underexposed portraits
                 val enhanced = enhanceLowLight(workMat)
                 try {
-                    found = runPass(modelPath, enhanced, 0.45f, invScale)
+                    found = runPass(modelPath, enhanced, 0.62f, invScale, minFacePx)
                 } finally {
                     enhanced.release()
                 }
@@ -184,7 +185,7 @@ object YuNetFaceDetector {
         }
     }
 
-    private fun runPass(modelPath: String, bgr: Mat, scoreThresh: Float, invScale: Float): List<Detection> {
+    private fun runPass(modelPath: String, bgr: Mat, scoreThresh: Float, invScale: Float, minFacePx: Float): List<Detection> {
         val det = getDetector(modelPath, bgr.cols(), bgr.rows(), scoreThresh) ?: return emptyList()
         val out = Mat()
         return try {
@@ -198,18 +199,35 @@ object YuNetFaceDetector {
             val list = ArrayList<Detection>(out.rows())
             for (r in 0 until out.rows()) {
                 out.get(r, 0, buf)
+                val bx = buf[0] * invScale
+                val by = buf[1] * invScale
                 val bw = buf[2] * invScale
                 val bh = buf[3] * invScale
-                if (bw < 6f || bh < 6f) continue
+                if (max(bw, bh) < minFacePx) continue
+                // Reject abnormal aspect ratios (non-face objects like wheels/signs)
+                val aspect = bw / bh.coerceAtLeast(1f)
+                if (aspect !in 0.48f..1.75f) continue
+                val lex = buf[4] * invScale; val ley = buf[5] * invScale
+                val rex = buf[6] * invScale; val rey = buf[7] * invScale
+                val nx = buf[8] * invScale; val ny = buf[9] * invScale
+                val mlx = buf[10] * invScale; val mly = buf[11] * invScale
+                val mrx = buf[12] * invScale; val mry = buf[13] * invScale
+                // Sanity-check keypoint geometry: eyes must be distinct and above mouth
+                val eyeDist = hypot(rex - lex, rey - ley)
+                val eyeMidY = (ley + rey) * 0.5f
+                val mouthMidY = (mly + mry) * 0.5f
+                if (eyeDist < bw * 0.16f || mouthMidY <= eyeMidY + bh * 0.08f) continue
+                // Nose should lie roughly inside the bounding box horizontally
+                if (nx < bx - bw * 0.15f || nx > bx + bw * 1.15f) continue
                 list.add(
                     Detection(
-                        boxX = buf[0] * invScale, boxY = buf[1] * invScale,
+                        boxX = bx, boxY = by,
                         boxW = bw, boxH = bh,
-                        leftEyeX = buf[4] * invScale, leftEyeY = buf[5] * invScale,
-                        rightEyeX = buf[6] * invScale, rightEyeY = buf[7] * invScale,
-                        noseX = buf[8] * invScale, noseY = buf[9] * invScale,
-                        mouthLeftX = buf[10] * invScale, mouthLeftY = buf[11] * invScale,
-                        mouthRightX = buf[12] * invScale, mouthRightY = buf[13] * invScale,
+                        leftEyeX = lex, leftEyeY = ley,
+                        rightEyeX = rex, rightEyeY = rey,
+                        noseX = nx, noseY = ny,
+                        mouthLeftX = mlx, mouthLeftY = mly,
+                        mouthRightX = mrx, mouthRightY = mry,
                         score = buf[14]
                     )
                 )

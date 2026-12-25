@@ -91,3 +91,62 @@ fun decodeThumb(bytes:ByteArray):Bitmap? {
     while(maxOf(options.outWidth,options.outHeight)/options.inSampleSize>640) options.inSampleSize*=2
     return BitmapFactory.decodeByteArray(bytes,0,bytes.size,options)
 }
+
+private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
+private const val AI_SECRET_ALIAS = "ccd_film_ai_key_v1"
+private const val ENC_PREFIX = "ENCv1:"
+
+private fun getOrCreateSecretKey(): javax.crypto.SecretKey {
+    val ks = java.security.KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
+    (ks.getKey(AI_SECRET_ALIAS, null) as? javax.crypto.SecretKey)?.let { return it }
+    val kg = javax.crypto.KeyGenerator.getInstance(
+        android.security.keystore.KeyProperties.KEY_ALGORITHM_AES,
+        KEYSTORE_PROVIDER
+    )
+    kg.init(
+        android.security.keystore.KeyGenParameterSpec.Builder(
+            AI_SECRET_ALIAS,
+            android.security.keystore.KeyProperties.PURPOSE_ENCRYPT or
+                android.security.keystore.KeyProperties.PURPOSE_DECRYPT
+        )
+            .setBlockModes(android.security.keystore.KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(android.security.keystore.KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256)
+            .build()
+    )
+    return kg.generateKey()
+}
+
+fun protectSecret(plain: String): String {
+    if (plain.isEmpty()) return ""
+    return runCatching {
+        val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, getOrCreateSecretKey())
+        val ivB64 = java.util.Base64.getEncoder().encodeToString(cipher.iv)
+        val ctB64 = java.util.Base64.getEncoder().encodeToString(cipher.doFinal(plain.toByteArray(Charsets.UTF_8)))
+        "$ENC_PREFIX$ivB64:$ctB64"
+    }.onFailure {
+        android.util.Log.w("AndroidPlatform", "Keystore encrypt unavailable", it)
+    }.getOrDefault("")
+}
+
+fun unprotectSecret(stored: String): String {
+    if (stored.isEmpty()) return ""
+    // Backward compatibility: caller may migrate legacy plaintext on load
+    if (!stored.startsWith(ENC_PREFIX)) return stored
+    return runCatching {
+        val parts = stored.removePrefix(ENC_PREFIX).split(':', limit = 2)
+        if (parts.size != 2) return@runCatching ""
+        val iv = java.util.Base64.getDecoder().decode(parts[0])
+        val ct = java.util.Base64.getDecoder().decode(parts[1])
+        val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(
+            javax.crypto.Cipher.DECRYPT_MODE,
+            getOrCreateSecretKey(),
+            javax.crypto.spec.GCMParameterSpec(128, iv)
+        )
+        String(cipher.doFinal(ct), Charsets.UTF_8)
+    }.onFailure {
+        android.util.Log.w("AndroidPlatform", "Keystore decrypt failed; returning empty", it)
+    }.getOrDefault("")
+}

@@ -19,10 +19,12 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CropOriginal
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.CropOriginal
 import androidx.compose.material.icons.outlined.Movie
@@ -46,8 +48,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lx3.mfilm.model.MainTab
 import com.lx3.mfilm.ui.components.DarkroomSplashOverlay
+import com.lx3.mfilm.ui.screens.AiChatTabScreen
 import com.lx3.mfilm.ui.screens.BatchExportBottomSheet
 import com.lx3.mfilm.ui.screens.CameraTabScreen
+import com.lx3.mfilm.ui.screens.EditorAiChatSheet
 import com.lx3.mfilm.ui.screens.EditorScreen
 import com.lx3.mfilm.ui.screens.FramesTabScreen
 import com.lx3.mfilm.ui.screens.ProfileTabScreen
@@ -88,8 +92,10 @@ fun DarkroomApp(
     val savedRecipes by viewModel.recipes.collectAsState()
     val copiedSettings by viewModel.copiedSettings.collectAsState()
     val aiConfig by viewModel.aiConfig.collectAsState()
+    val chatState by viewModel.chatState.collectAsState()
     val preferences by viewModel.preferences.collectAsState()
     var showAiOptimizeSheet by remember { mutableStateOf(false) }
+    var showEditorChatSheet by remember { mutableStateOf(false) }
     var showAiCommandSheet by remember { mutableStateOf(false) }
     val cacheSizeBytes by viewModel.cacheSizeBytes.collectAsState()
     val showBatchExportSheet by viewModel.showBatchExportSheet.collectAsState()
@@ -101,7 +107,7 @@ fun DarkroomApp(
     val context = platformContext()
     val uiScope = androidx.compose.runtime.rememberCoroutineScope()
     var showSplash by remember { mutableStateOf(true) }
-    val isEditorOpen = editorState.activePhoto != null
+    val isEditorOpen = editorState.activePhoto != null && activeTab != MainTab.CHAT
 
     // Hierarchical BackHandler for Android full-screen gesture navigation:
     // 1. Batch export sheet -> dismiss
@@ -111,6 +117,7 @@ fun DarkroomApp(
     // 5. Non-Camera tab (FRAMES / PROFILE) -> return to Camera tab
     PlatformBack(
         enabled = showBatchExportSheet ||
+            showEditorChatSheet ||
             showAiOptimizeSheet ||
             showAiCommandSheet ||
             isEditorOpen ||
@@ -118,6 +125,7 @@ fun DarkroomApp(
             activeTab != MainTab.CAMERA
     ) {
         when {
+            showEditorChatSheet -> showEditorChatSheet = false
             showAiOptimizeSheet -> showAiOptimizeSheet = false
             showAiCommandSheet -> showAiCommandSheet = false
             showBatchExportSheet -> viewModel.closeBatchExportSheet()
@@ -186,10 +194,15 @@ fun DarkroomApp(
                     }
                 },
                 onOpenAiOptimize = { showAiOptimizeSheet = true },
+                onOpenAiChat = {
+                    viewModel.syncChatProjectForCurrentSource()
+                    showEditorChatSheet = true
+                },
                 onApplyCameraRescue = viewModel::applyCameraRescueProfile,
                 onExportExposureStrip = viewModel::exportExposureTestStrip,
                 onExportFilmStrip = viewModel::exportFilmTestStrip,
                 onExportRecipeCard = viewModel::exportRecipeCardPng,
+                onRecommendLocalFilms = viewModel::recommendLocalFilmsForActive,
                 onExport = { viewModel.exportCurrentPhoto() }
             )
         } else {
@@ -236,6 +249,18 @@ fun DarkroomApp(
                                 onRefreshUsb = { viewModel.scanUsbCamera() },
                                 onOpenAiCommand = { showAiCommandSheet = true },
                                 onExportContactSheet = { target -> viewModel.exportContactSheetFor(target) },
+                                onExportPolaroidCollage = { target, burgundy ->
+                                    viewModel.exportPolaroidCollageFor(target, "CCD-FILM JOURNAL", burgundy)
+                                },
+                                onBalanceGroup = { target ->
+                                    uiScope.launch {
+                                        val res = viewModel.balanceGroupExposureAndWb(target)
+                                        viewModel.showToast(res.getOrElse { "拉齐失败：${it.message}" })
+                                    }
+                                },
+                                onPushLanRelay = { target, host, pin, onProg ->
+                                    viewModel.pushPhotosViaLanRelay(target, host, pin, onProg)
+                                },
                                 onRunBurstPicker = { target ->
                                     uiScope.launch {
                                         val res = viewModel.runBurstPicker(target)
@@ -261,8 +286,56 @@ fun DarkroomApp(
                                 onToggle24fps = { viewModel.toggleVideo24fps() },
                                 onSetTrimStart = { viewModel.setVideoTrimStart(it) },
                                 onSetTrimEnd = { viewModel.setVideoTrimEnd(it) },
+                                onSetCoverMs = { viewModel.setVideoCoverMs(it) },
+                                onExportLivePhoto = { viewModel.exportLivePhoto() },
                                 onExportVideo = { viewModel.exportVideo() },
                                 onCancelExport = { viewModel.cancelVideoExport() }
+                            )
+                        }
+                        MainTab.CHAT -> {
+                            AiChatTabScreen(
+                                chatState = chatState,
+                                aiConfig = aiConfig,
+                                activePhotoName = editorState.activePhoto?.baseName,
+                                activePhotoPreview = editorState.previewBitmap,
+                                activeSettings = editorState.settings,
+                                activeFace = editorState.face,
+                                isComparingOriginal = editorState.isComparingOriginal,
+                                projectPhotos = photos,
+                                thumbnails = thumbnails,
+                                onRequestThumb = { viewModel.requestThumbnail(it) },
+                                onSendMessage = viewModel::sendChatMessage,
+                                onStopGenerating = viewModel::stopChatGeneration,
+                                onSelectSession = viewModel::selectChatSession,
+                                onCreateSession = viewModel::createChatSession,
+                                onRenameSession = viewModel::renameChatSession,
+                                onClearSession = viewModel::clearChatSession,
+                                onDeleteSession = viewModel::deleteChatSession,
+                                onRestoreSettings = viewModel::restoreChatSettingsSnapshot,
+                                onCheckoutCommit = viewModel::checkoutAiCommit,
+                                onRevertLastCommit = viewModel::revertAiLastCommit,
+                                onTweakParam = viewModel::tweakAiParam,
+                                onStripParam = viewModel::stripAiParam,
+                                onPreviewLook = viewModel::previewAiLookProposal,
+                                onAdoptLook = viewModel::adoptAiLookProposal,
+                                onToggleFaceRetouch = viewModel::toggleAiFaceRetouch,
+                                onToggleBatchItem = viewModel::toggleAiBatchProposalItem,
+                                onConfirmBatchPlan = viewModel::confirmAiBatchProposal,
+                                onRevertBatchCommit = viewModel::revertAiBatchCommit,
+                                onConfirmExportProposal = viewModel::confirmAiExportProposal,
+                                onConfirmExport = { viewModel.exportCurrentPhoto() },
+                                onCompareOriginal = viewModel::setCompareOriginal,
+                                onPanFrameCrop = { dx, dy -> viewModel.panActiveFrameCrop(dx, dy) },
+                                onToggleClipPhoto = viewModel::toggleAiClipPhoto,
+                                onClipAllPhotos = viewModel::clipAllVisiblePhotos,
+                                onToggleStyleRefPhoto = viewModel::toggleAiStyleRefPhoto,
+                                onPickPhoto = onPickLocalPhoto,
+                                onOpenActivePhotoEditor = {
+                                    viewModel.selectTab(MainTab.CAMERA)
+                                    editorState.activePhoto?.let { viewModel.openCameraPhoto(it) }
+                                },
+                                onUpdateAiConfig = viewModel::updateAiConfig,
+                                onTestAiConnection = viewModel::testAiConnection
                             )
                         }
                         MainTab.FRAMES -> {
@@ -310,6 +383,40 @@ fun DarkroomApp(
                     }
                 }
             }
+        }
+
+        if (showEditorChatSheet && isEditorOpen) {
+            EditorAiChatSheet(
+                chatState = chatState,
+                aiConfig = aiConfig,
+                activePhotoName = editorState.activePhoto?.baseName,
+                activeFace = editorState.face,
+                activeSettings = editorState.settings,
+                projectPhotos = photos,
+                thumbnails = thumbnails,
+                onRequestThumb = { viewModel.requestThumbnail(it) },
+                onSendMessage = viewModel::sendChatMessage,
+                onStopGenerating = viewModel::stopChatGeneration,
+                onRestoreSettings = viewModel::restoreChatSettingsSnapshot,
+                onCheckoutCommit = viewModel::checkoutAiCommit,
+                onRevertLastCommit = viewModel::revertAiLastCommit,
+                onTweakParam = viewModel::tweakAiParam,
+                onStripParam = viewModel::stripAiParam,
+                onPreviewLook = viewModel::previewAiLookProposal,
+                onAdoptLook = viewModel::adoptAiLookProposal,
+                onToggleFaceRetouch = viewModel::toggleAiFaceRetouch,
+                onToggleBatchItem = viewModel::toggleAiBatchProposalItem,
+                onConfirmBatchPlan = viewModel::confirmAiBatchProposal,
+                onRevertBatchCommit = viewModel::revertAiBatchCommit,
+                onConfirmExportProposal = viewModel::confirmAiExportProposal,
+                onConfirmExport = { viewModel.exportCurrentPhoto() },
+                onToggleClipPhoto = viewModel::toggleAiClipPhoto,
+                onClipAllPhotos = viewModel::clipAllVisiblePhotos,
+                onToggleStyleRefPhoto = viewModel::toggleAiStyleRefPhoto,
+                onUpdateAiConfig = viewModel::updateAiConfig,
+                onTestAiConnection = viewModel::testAiConnection,
+                onDismiss = { showEditorChatSheet = false }
+            )
         }
 
         if (showAiOptimizeSheet && isEditorOpen) {
@@ -447,6 +554,7 @@ private fun CcdFilmBottomBar(
                 val icon = when (tab) {
                     MainTab.CAMERA -> if (selected) Icons.Filled.CameraAlt else Icons.Outlined.CameraAlt
                     MainTab.VIDEO -> if (selected) Icons.Filled.Movie else Icons.Outlined.Movie
+                    MainTab.CHAT -> if (selected) Icons.Filled.AutoAwesome else Icons.Outlined.AutoAwesome
                     MainTab.FRAMES -> if (selected) Icons.Filled.CropOriginal else Icons.Outlined.CropOriginal
                     MainTab.PROFILE -> if (selected) Icons.Filled.Person else Icons.Outlined.Person
                 }

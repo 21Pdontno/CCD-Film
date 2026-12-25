@@ -106,6 +106,11 @@ dependencies {
     implementation("androidx.media3:media3-common:1.4.1")
     // Official ZXing core for standards-compliant QR codes on recipe share cards (Apache-2.0)
     implementation("com.google.zxing:core:3.5.3")
+    // Mature open-source OpenAI/DeepSeek Kotlin SDK (streaming + typed Function Calling) & Compose M3 Markdown
+    implementation("com.aallam.openai:openai-client:4.0.1")
+    implementation("io.ktor:ktor-client-okhttp:3.0.2")
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
+    implementation("com.mikepenz:multiplatform-markdown-renderer-m3:0.29.0")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
