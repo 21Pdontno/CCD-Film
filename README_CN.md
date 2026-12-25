@@ -1,6 +1,6 @@
 <p align="center">
   <a href="https://21Pdontno.github.io/CCD-Film/">
-    <img src="docs/images/readme/01_hero_cover.jpg" width="100%" alt="CCD-Film — 让每一台老相机，焕发胶片新机" />
+    <img src="docs/images/readme/01_hero_cover.jpg" width="100%" alt="CCD-Film — 让每一台老相机，焕发胶片新生" />
   </a>
 </p>
 
