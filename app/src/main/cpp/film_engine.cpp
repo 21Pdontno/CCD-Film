@@ -1,18 +1,24 @@
 #include <array>
 #include <cstdio>
-#include <filesystem>
 #include "film_engine.h"
+#include "thread_pool.h"
 #include "third_party/smol-cube/smol_cube.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <sstream>
-#include <thread>
 
 #include "libraw/libraw.h"
+#ifndef CMS_NO_REGISTER_KEYWORD
+#define CMS_NO_REGISTER_KEYWORD
+#endif
+#include "lcms2.h"
 #ifdef _WIN32
-#include <filesystem>
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
 #endif
 
 namespace lx3 {
@@ -22,10 +28,11 @@ namespace {
 constexpr float PI_F = 3.14159265358979323846f;
 constexpr float CIN_BLACK = 0.0108f;
 
-// 26 built-in physical film specs:
+// 43 built-in physical film + CCD specs:
 // 0..8   : SpektraFilm spectral profiles (.tab)
 // 9..14  : M-Film native classic profiles (LOOK*.LUT)
-// 15..25 : Analytically baked physical profiles (Classic Chrome, Vision3, Classic Neg, C200, etc.)
+// 15..31 : Analytically baked film profiles (Classic Chrome, Vision3, Classic Neg, C200, Lomo, Polaroid, etc.)
+// 32..42 : Physical Digital CCD Sensor + ISP simulations (11 iconic cameras including Leica M9 & Panasonic LX3)
 const FilmLookSpec kLookSpecs[BUILTIN_FILM_COUNT] = {
     // 0: Kodak Portra 400 (SpektraFilm)
     {"sf_portra400", false, 0.20f, 0.36f, 0.96f, {1.0f, 0.28f, 0.06f}, 0.014f, 0.95f, false},
@@ -180,11 +187,26 @@ inline void lutApplyCineon33(const uint8_t* lut, int pr, int pg, int pb, uint8_t
     }
 }
 
+inline float sampleShaper1d(const std::vector<float>& shaper, int n, int ch, float v) {
+    float idx = clampFloat(v, 0.f, 1.f) * static_cast<float>(n - 1);
+    int i0 = std::min(static_cast<int>(idx), n - 2);
+    float f = idx - static_cast<float>(i0);
+    float a = shaper[static_cast<size_t>(i0) * 3 + ch];
+    float b = shaper[static_cast<size_t>(i0 + 1) * 3 + ch];
+    return a + (b - a) * f;
+}
+
 inline void lutApplyCubeFloat(const CustomCubeLut& cube, float r, float g, float b, uint8_t out[3]) {
     const int N = cube.size;
     float nr = (r - cube.domainMin[0]) / std::max(1e-6f, cube.domainMax[0] - cube.domainMin[0]);
     float ng = (g - cube.domainMin[1]) / std::max(1e-6f, cube.domainMax[1] - cube.domainMin[1]);
     float nb = (b - cube.domainMin[2]) / std::max(1e-6f, cube.domainMax[2] - cube.domainMin[2]);
+
+    if (cube.shaperSize >= 2 && cube.shaper1d.size() >= static_cast<size_t>(cube.shaperSize) * 3u) {
+        nr = sampleShaper1d(cube.shaper1d, cube.shaperSize, 0, nr);
+        ng = sampleShaper1d(cube.shaper1d, cube.shaperSize, 1, ng);
+        nb = sampleShaper1d(cube.shaper1d, cube.shaperSize, 2, nb);
+    }
 
     nr = clampFloat(nr, 0.f, 1.f) * static_cast<float>(N - 1);
     ng = clampFloat(ng, 0.f, 1.f) * static_cast<float>(N - 1);
@@ -767,6 +789,11 @@ bool FilmEngine::loadCustomCube(const char* text, size_t len, std::string& outTi
         outError = "Empty .cube file";
         return false;
     }
+    constexpr size_t MAX_CUBE_BYTES = 16u * 1024u * 1024u;
+    if (len > MAX_CUBE_BYTES) {
+        outError = ".cube file exceeds 16 MB limit";
+        return false;
+    }
 
     // Preserve optional DOMAIN_MIN / DOMAIN_MAX tags across full header before data lines begin.
     float domMin[3] = {0.f, 0.f, 0.f};
@@ -804,17 +831,20 @@ bool FilmEngine::loadCustomCube(const char* text, size_t len, std::string& outTi
         return false;
     }
 
-    // Pick the 3D LUT entry (handles optional leading 1D shaper LUT automatically).
+    // Pick the 3D LUT entry and preserve any preceding 1D shaper LUT (Resolve / ACES .cube).
     size_t idx3d = smcube_get_count(luts);
+    size_t idx1d = smcube_get_count(luts);
     for (size_t i = 0; i < smcube_get_count(luts); ++i) {
-        if (smcube_lut_get_dimension(luts, i) == 3) {
+        int dim = smcube_lut_get_dimension(luts, i);
+        if (dim == 1 && idx1d >= smcube_get_count(luts)) idx1d = i;
+        if (dim == 3) {
             idx3d = i;
             break;
         }
     }
     if (idx3d >= smcube_get_count(luts)) {
         smcube_free(luts);
-        outError = "1D .cube LUT is not supported; please import a 3D .cube LUT";
+        outError = "1D-only .cube LUT is not supported; please import a 3D .cube LUT";
         return false;
     }
 
@@ -834,6 +864,21 @@ bool FilmEngine::loadCustomCube(const char* text, size_t len, std::string& outTi
     for (int c = 0; c < 3; ++c) {
         parsed.domainMin[c] = domMin[c];
         parsed.domainMax[c] = domMax[c];
+    }
+    if (idx1d < idx3d) {
+        const int s1d = smcube_lut_get_size_x(luts, idx1d);
+        if (s1d >= 2 && s1d <= 65536) {
+            parsed.shaperSize = s1d;
+            parsed.shaper1d.resize(static_cast<size_t>(s1d) * 3u);
+            smcube_lut_convert_data(luts, idx1d, smcube_data_type::Float32, 3, parsed.shaper1d.data());
+            for (float v : parsed.shaper1d) {
+                if (!std::isfinite(v)) {
+                    smcube_free(luts);
+                    outError = ".cube 1D shaper contains NaN/Inf values";
+                    return false;
+                }
+            }
+        }
     }
     parsed.data.resize(static_cast<size_t>(sx) * sy * sz * 3);
     smcube_lut_convert_data(luts, idx3d, smcube_data_type::Float32, 3, parsed.data.data());
@@ -856,9 +901,14 @@ const FilmLookSpec& FilmEngine::getLookSpec(int index) {
     return kCustomCubeSpec;
 }
 
-static int openRawFile(LibRaw& raw,const std::string& path) {
+static int openRawFile(LibRaw& raw, const std::string& path) {
 #ifdef _WIN32
-    return raw.open_file(std::filesystem::u8path(path).c_str());
+    if (path.empty()) return LIBRAW_FILE_UNSUPPORTED;
+    int wlen = MultiByteToWideChar(CP_UTF8, 0, path.data(), static_cast<int>(path.size()), nullptr, 0);
+    if (wlen <= 0) return LIBRAW_FILE_UNSUPPORTED;
+    std::wstring wpath(static_cast<size_t>(wlen), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, path.data(), static_cast<int>(path.size()), wpath.data(), wlen);
+    return raw.open_file(wpath.c_str());
 #else
     return raw.open_file(path.c_str());
 #endif
@@ -901,6 +951,10 @@ bool FilmEngine::decodeRaw(const std::string& path, int maxDim, bool halfSize,
     if (err != LIBRAW_SUCCESS) {
         outError = std::string("LibRaw unpack failed: ") + libraw_strerror(err);
         return false;
+    }
+    // Enable LittleCMS2 embedded camera ICC color management when the RAW carries an ICC profile
+    if (raw.imgdata.color.profile != nullptr && raw.imgdata.color.profile_length > 0) {
+        raw.imgdata.params.camera_profile = const_cast<char*>("embed");
     }
     err = raw.dcraw_process();
     if (err != LIBRAW_SUCCESS) {
@@ -987,10 +1041,12 @@ bool FilmEngine::decodeRaw(const std::string& path, int maxDim, bool halfSize,
 }
 
 bool FilmEngine::fromSrgbRgba(const uint8_t* rgba, int width, int height, LinearImage& outImg,
-                             size_t rowStrideBytes) {
+                             size_t rowStrideBytes,
+                             const uint8_t* iccProfile, size_t iccProfileLen) {
     if (!rgba || width <= 0 || height <= 0) return false;
     const uint64_t pixels = static_cast<uint64_t>(width) * static_cast<uint64_t>(height);
-    if (pixels > 100000000ULL) return false;
+    constexpr uint64_t kMaxPixels = (sizeof(void*) == 4) ? 28000000ULL : 100000000ULL;
+    if (pixels > kMaxPixels) return false;
     const size_t minStride = static_cast<size_t>(width) * 4u;
     const size_t stride = (rowStrideBytes == 0u) ? minStride : rowStrideBytes;
     if (stride < minStride) return false;
@@ -1002,19 +1058,50 @@ bool FilmEngine::fromSrgbRgba(const uint8_t* rgba, int width, int height, Linear
         return tbl;
     }();
 
+    // Optional LittleCMS2 ICC -> linear sRGB transform (handles Display P3 / AdobeRGB / ProPhoto wide-gamut photos)
+    cmsHPROFILE hIn = nullptr;
+    cmsHPROFILE hOut = nullptr;
+    cmsHTRANSFORM hXform = nullptr;
+    if (iccProfile && iccProfileLen >= 128u && iccProfileLen <= 8u * 1024u * 1024u) {
+        hIn = cmsOpenProfileFromMem(iccProfile, static_cast<cmsUInt32Number>(iccProfileLen));
+        if (hIn && cmsGetColorSpace(hIn) == cmsSigRgbData) {
+            hOut = cmsCreate_sRGBProfile();
+            if (hOut) {
+                hXform = cmsCreateTransform(hIn, TYPE_RGBA_8, hOut, TYPE_RGBA_8, INTENT_PERCEPTUAL, 0);
+            }
+        }
+    }
+
     outImg.width = width;
     outImg.height = height;
     outImg.fromRaw = false;
     outImg.lin.resize(static_cast<size_t>(pixels) * 3u);
-    for (int y = 0; y < height; ++y) {
-        const uint8_t* srow = rgba + static_cast<size_t>(y) * stride;
-        uint16_t* drow = outImg.lin.data() + static_cast<size_t>(y) * width * 3u;
-        for (int x = 0; x < width; ++x) {
-            drow[x * 3 + 0] = srgbToLin4096[srow[x * 4 + 0]];
-            drow[x * 3 + 1] = srgbToLin4096[srow[x * 4 + 1]];
-            drow[x * 3 + 2] = srgbToLin4096[srow[x * 4 + 2]];
+    if (hXform) {
+        std::vector<uint8_t> tmpRow(static_cast<size_t>(width) * 4u);
+        for (int y = 0; y < height; ++y) {
+            const uint8_t* srow = rgba + static_cast<size_t>(y) * stride;
+            cmsDoTransform(hXform, srow, tmpRow.data(), static_cast<cmsUInt32Number>(width));
+            uint16_t* drow = outImg.lin.data() + static_cast<size_t>(y) * width * 3u;
+            for (int x = 0; x < width; ++x) {
+                drow[x * 3 + 0] = srgbToLin4096[tmpRow[x * 4 + 0]];
+                drow[x * 3 + 1] = srgbToLin4096[tmpRow[x * 4 + 1]];
+                drow[x * 3 + 2] = srgbToLin4096[tmpRow[x * 4 + 2]];
+            }
+        }
+    } else {
+        for (int y = 0; y < height; ++y) {
+            const uint8_t* srow = rgba + static_cast<size_t>(y) * stride;
+            uint16_t* drow = outImg.lin.data() + static_cast<size_t>(y) * width * 3u;
+            for (int x = 0; x < width; ++x) {
+                drow[x * 3 + 0] = srgbToLin4096[srow[x * 4 + 0]];
+                drow[x * 3 + 1] = srgbToLin4096[srow[x * 4 + 1]];
+                drow[x * 3 + 2] = srgbToLin4096[srow[x * 4 + 2]];
+            }
         }
     }
+    if (hXform) cmsDeleteTransform(hXform);
+    if (hOut) cmsCloseProfile(hOut);
+    if (hIn) cmsCloseProfile(hIn);
     outImg.autoEv = 0.0f;
     outImg.seed = static_cast<uint32_t>(width * 7919u ^ height * 104729u ^ 54321u);
     return true;
@@ -1042,12 +1129,12 @@ bool FilmEngine::createDownsampled(const LinearImage& src, int maxDim, LinearIma
     outMini.lin.resize(static_cast<size_t>(dstW) * dstH * 3);
 
     for (int dy = 0; dy < dstH; ++dy) {
-        int y0 = (dy * src.height) / dstH;
-        int y1 = std::max(y0 + 1, ((dy + 1) * src.height) / dstH);
+        int y0 = static_cast<int>((static_cast<int64_t>(dy) * src.height) / dstH);
+        int y1 = std::max(y0 + 1, static_cast<int>((static_cast<int64_t>(dy + 1) * src.height) / dstH));
         uint16_t* dstRow = outMini.lin.data() + static_cast<size_t>(dy) * dstW * 3;
         for (int dx = 0; dx < dstW; ++dx) {
-            int x0 = (dx * src.width) / dstW;
-            int x1 = std::max(x0 + 1, ((dx + 1) * src.width) / dstW);
+            int x0 = static_cast<int>((static_cast<int64_t>(dx) * src.width) / dstW);
+            int x1 = std::max(x0 + 1, static_cast<int>((static_cast<int64_t>(dx + 1) * src.width) / dstW));
             uint64_t sr = 0, sg = 0, sb = 0, cnt = 0;
             for (int sy = y0; sy < y1; ++sy) {
                 const uint16_t* srow = src.lin.data() + static_cast<size_t>(sy) * src.width * 3;
@@ -1205,7 +1292,7 @@ bool FilmEngine::render(const LinearImage& img, const DevelopParams& params, uin
             }
         }
         if (ccdSmearAmt > 1e-4f) {
-            const float denom = static_cast<float>(std::max<int64_t>(1, static_cast<int64_t>(H) * (W / std::max(1, GW))));
+            const float denom = static_cast<float>(std::max(1.0, static_cast<double>(H) * (static_cast<double>(W) / std::max(1, GW))));
             for (int x = 0; x < GW; ++x) {
                 colSmear[x] = std::min(colSmear[x] / denom, 1600.f) * ccdSmearAmt;
             }
@@ -1382,11 +1469,6 @@ bool FilmEngine::render(const LinearImage& img, const DevelopParams& params, uin
         rgb[2] = static_cast<uint8_t>(clampInt(static_cast<int>(bo * 255.f + 0.5f), 0, 255));
     };
 
-    unsigned int numThreads = std::thread::hardware_concurrency();
-    if (numThreads < 2) numThreads = 2;
-    if (numThreads > 8) numThreads = 8;
-    if (H < 120) numThreads = 1;
-
     auto worker = [&](int yStart, int yEnd) {
         for (int y = yStart; y < yEnd; ++y) {
             const uint16_t* srcRow = img.lin.data() + static_cast<size_t>(y) * W * 3;
@@ -1447,11 +1529,14 @@ bool FilmEngine::render(const LinearImage& img, const DevelopParams& params, uin
                         if (ccdSmearAmt > 1e-4f) {
                             float sm = colSmear[gx0] * (1.f - fx) + colSmear[gx1] * fx;
                             int smi = static_cast<int>(sm);
-                            vr += smi;
-                            vg += smi;
-                            vb += static_cast<int>(sm * 1.12f);
+                            vr = std::min(vr + smi, 20000000);
+                            vg = std::min(vg + smi, 20000000);
+                            vb = std::min(vb + static_cast<int>(sm * 1.12f), 20000000);
                         }
                     }
+                    vr = clampInt(vr, 0, 20000000);
+                    vg = clampInt(vg, 0, 20000000);
+                    vb = clampInt(vb, 0, 20000000);
                 }
 
                 uint8_t rgb[3];
@@ -1541,19 +1626,8 @@ bool FilmEngine::render(const LinearImage& img, const DevelopParams& params, uin
         }
     };
 
-    if (numThreads == 1) {
-        worker(0, H);
-    } else {
-        std::vector<std::thread> pool;
-        pool.reserve(numThreads);
-        int chunk = (H + static_cast<int>(numThreads) - 1) / static_cast<int>(numThreads);
-        for (unsigned int t = 0; t < numThreads; ++t) {
-            int y0 = static_cast<int>(t) * chunk;
-            int y1 = std::min(H, y0 + chunk);
-            if (y0 < y1) pool.emplace_back(worker, y0, y1);
-        }
-        for (auto& th : pool) th.join();
-    }
+    // Execute via reusable C++17 worker pool (zero per-frame std::thread spawn/join overhead)
+    parallelFor(0, H, 64, worker);
 
     // Early-2000s CCD ISP micro-edge sharpening pass (3x3 unsharp mask using 3-row rolling buffer)
     if (isCcd && spec.ccdSharpen > 1e-3f && W >= 320 && H >= 240 && intensity > 0.05f) {

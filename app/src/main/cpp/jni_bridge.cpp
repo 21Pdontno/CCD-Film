@@ -6,6 +6,7 @@
 #include <android/log.h>
 #endif
 #include "portrait.h"
+#include "thread_pool.h"
 
 #include <atomic>
 #include <algorithm>
@@ -74,6 +75,44 @@ void unregisterImage(jlong handle) {
     // Dropped outside lock; if any render still holds a shared_ptr, it finishes safely first!
 }
 
+// Convert JNI UTF-16 jstring to standards-compliant RFC-3629 UTF-8 (handles supplementary/emoji codepoints safely)
+std::string jstringToUtf8(JNIEnv* env, jstring jStr) {
+    if (!env || !jStr) return {};
+    const jsize len = env->GetStringLength(jStr);
+    if (len <= 0) return {};
+    const jchar* chars = env->GetStringChars(jStr, nullptr);
+    if (!chars) return {};
+    std::string out;
+    out.reserve(static_cast<size_t>(len) * 2u);
+    for (jsize i = 0; i < len; ++i) {
+        uint32_t cp = chars[i];
+        if (cp >= 0xD800u && cp <= 0xDBFFu && (i + 1) < len) {
+            uint32_t lo = chars[i + 1];
+            if (lo >= 0xDC00u && lo <= 0xDFFFu) {
+                cp = 0x10000u + (((cp - 0xD800u) << 10) | (lo - 0xDC00u));
+                ++i;
+            }
+        }
+        if (cp < 0x80u) {
+            out.push_back(static_cast<char>(cp));
+        } else if (cp < 0x800u) {
+            out.push_back(static_cast<char>(0xC0u | (cp >> 6)));
+            out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
+        } else if (cp < 0x10000u) {
+            out.push_back(static_cast<char>(0xE0u | (cp >> 12)));
+            out.push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3Fu)));
+            out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
+        } else {
+            out.push_back(static_cast<char>(0xF0u | (cp >> 18)));
+            out.push_back(static_cast<char>(0x80u | ((cp >> 12) & 0x3Fu)));
+            out.push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3Fu)));
+            out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
+        }
+    }
+    env->ReleaseStringChars(jStr, chars);
+    return out;
+}
+
 } // namespace
 
 extern "C" {
@@ -129,10 +168,8 @@ JNIEXPORT jbyteArray JNICALL
 Java_com_lx3_mfilm_nativebridge_NativeFilmEngine_nativeExtractRawThumb(
     JNIEnv* env, jobject /*thiz*/, jstring jPath) {
     if (!jPath) return nullptr;
-    const char* cPath = env->GetStringUTFChars(jPath, nullptr);
-    if (!cPath) return nullptr;
-    std::string path(cPath);
-    env->ReleaseStringUTFChars(jPath, cPath);
+    std::string path = jstringToUtf8(env, jPath);
+    if (path.empty()) return nullptr;
 
     std::vector<uint8_t> jpeg;
     try {
@@ -154,10 +191,8 @@ JNIEXPORT jlong JNICALL
 Java_com_lx3_mfilm_nativebridge_NativeFilmEngine_nativeDecodeRaw(
     JNIEnv* env, jobject /*thiz*/, jstring jPath, jint maxDim, jboolean halfSize) {
     if (!jPath) return 0L;
-    const char* cPath = env->GetStringUTFChars(jPath, nullptr);
-    if (!cPath) return 0L;
-    std::string path(cPath);
-    env->ReleaseStringUTFChars(jPath, cPath);
+    std::string path = jstringToUtf8(env, jPath);
+    if (path.empty()) return 0L;
 
     auto img = std::make_shared<lx3::LinearImage>();
     std::string err;
@@ -413,7 +448,18 @@ static jlong prepareLinearImpl(
     const float* p, int count,
     const float* liqData, int liqCount
 ) {
-    if (!src || count < 26 || count > 26 + 16 * 37 || (count - 26) % 37 != 0) return 0;
+    if (!src || count < 26) return 0;
+    const int faceTail = count - 26;
+    int faceStride = portrait::Face::STRIDE_V2;
+    if (faceTail == 0) {
+        faceStride = portrait::Face::STRIDE_V2;
+    } else if (faceTail % portrait::Face::STRIDE_V2 == 0 && faceTail <= 16 * portrait::Face::STRIDE_V2) {
+        faceStride = portrait::Face::STRIDE_V2;
+    } else if (faceTail % portrait::Face::STRIDE_V1 == 0 && faceTail <= 16 * portrait::Face::STRIDE_V1) {
+        faceStride = portrait::Face::STRIDE_V1;
+    } else {
+        return 0;
+    }
     const int w = src->width, h = src->height;
     const float safeRatio = (std::isfinite(p[18]) && p[18] > 0.f) ? p[18] : float(w)/h;
     const float safeZoom = std::clamp(std::isfinite(p[19]) ? p[19] : 1.f, 1.f, 10.f);
@@ -423,7 +469,9 @@ static jlong prepareLinearImpl(
     const int ch = std::clamp(int(std::lround(std::min(float(h),w/safeRatio)/safeZoom)),1,h);
     const int left = std::clamp(int(std::lround((w-cw)*(1-safePanX)*.5f)),0,w-cw);
     const int top = std::clamp(int(std::lround((h-ch)*(1-safePanY)*.5f)),0,h-ch);
-    if (static_cast<uint64_t>(cw) * static_cast<uint64_t>(ch) > 100000000ULL) return 0;
+    // Cap pixel allocation safely on 32-bit ABIs (armeabi-v7a) to avoid native OOM
+    constexpr uint64_t kMaxPreparePixels = (sizeof(void*) == 4) ? 28000000ULL : 100000000ULL;
+    if (static_cast<uint64_t>(cw) * static_cast<uint64_t>(ch) > kMaxPreparePixels) return 0;
     float sp[26];
     for (int i = 0; i < 26; ++i) sp[i] = std::isfinite(p[i]) ? p[i] : 0.f;
     try {
@@ -436,8 +484,8 @@ static jlong prepareLinearImpl(
         const float waistXNorm = std::clamp(sp[22], 0.f, 1.f);
         const float waistYNorm = std::clamp(sp[23], 0.f, 1.f);
         std::vector<portrait::Face> faces;
-        if(slim || jaw || soften) for(int i=26;i<count;i+=37) {
-            if(std::isfinite(p[i+2]) && p[i+2]*w>1) faces.emplace_back(p+i,w,h);
+        if(slim || jaw || soften) for(int i=26;i<count;i+=faceStride) {
+            if(std::isfinite(p[i+2]) && p[i+2]*w>1) faces.emplace_back(p+i,faceStride,w,h);
         }
         std::vector<LiquifyPush> strokes;
         if (liqData && liqCount >= 6) {
@@ -452,104 +500,96 @@ static jlong prepareLinearImpl(
                 strokes.push_back({s[0] * w, s[1] * h, s[2] * w, s[3] * h, r, st});
             }
         }
+        const float whitesAmt = std::clamp(sp[9], -1.f, 1.f);
+        const float blacksAmt = std::clamp(sp[10], -1.f, 1.f);
+        const float fadeAmt = std::clamp(sp[12], 0.f, 1.f);
+        const float brightAmt = std::clamp(sp[0], -1.f, 1.f);
+        const float brillAmt = std::clamp(sp[1], -1.f, 1.f);
+        const float contrAmt = std::clamp(sp[2], -1.f, 1.f);
+        const float satIn = std::clamp(sp[3], -1.f, 1.f);
+        const float vibIn = std::clamp(sp[4], -1.f, 1.f);
+        const float hiAmt = std::clamp(sp[5], -1.f, 1.f);
+        const float shAmt = std::clamp(sp[6], -1.f, 1.f);
+        const float satBase = (satIn >= 0.f ? (1.f + satIn * 1.45f) : (1.f + satIn));
         auto pixel=[&](int x,int y){ return &src->lin[(size_t(y)*w+x)*3]; };
-        for (int y=0;y<ch;++y) for (int x=0;x<cw;++x) {
-            float sx=float(left+x), fy=float(top+y);
-            // Apply manual liquify push strokes in reverse order (inverse mapping of Forward Warp)
-            for (int si = int(strokes.size()) - 1; si >= 0; --si) {
-                const auto& st = strokes[si];
-                const float dist = std::hypot(sx - st.x1, fy - st.y1);
-                if (dist >= st.radius) continue;
-                const float wgt = portrait::wendlandC2(dist / st.radius);
-                float dx = (st.x1 - st.x0) * st.strength;
-                float dy = (st.y1 - st.y0) * st.strength;
-                const float mag = std::hypot(dx, dy);
-                const float maxStep = st.radius * 0.48f;
-                if (mag > maxStep && mag > 1e-4f) {
-                    const float sc = maxStep / mag;
-                    dx *= sc; dy *= sc;
+
+        // Row-parallel execution via persistent C++17 worker pool
+        lx3::parallelFor(0, ch, 48, [&](int yStart, int yEnd) {
+            for (int y=yStart;y<yEnd;++y) for (int x=0;x<cw;++x) {
+                float sx=float(left+x), fy=float(top+y);
+                // Apply manual liquify push strokes in reverse order (inverse mapping of Forward Warp)
+                for (int si = int(strokes.size()) - 1; si >= 0; --si) {
+                    const auto& st = strokes[si];
+                    const float dist = std::hypot(sx - st.x1, fy - st.y1);
+                    if (dist >= st.radius) continue;
+                    const float wgt = portrait::wendlandC2(dist / st.radius);
+                    float dx = (st.x1 - st.x0) * st.strength;
+                    float dy = (st.y1 - st.y0) * st.strength;
+                    const float mag = std::hypot(dx, dy);
+                    const float maxStep = st.radius * 0.48f;
+                    if (mag > maxStep && mag > 1e-4f) {
+                        const float sc = maxStep / mag;
+                        dx *= sc; dy *= sc;
+                    }
+                    sx -= dx * wgt;
+                    fy -= dy * wgt;
                 }
-                sx -= dx * wgt;
-                fy -= dy * wgt;
-            }
-            if (slim || jaw) {
-                portrait::Point best{};
-                for(const auto& face:faces) {
-                    auto d=face.displacement(sx,fy,slim,jaw);
-                    if(d.x*d.x+d.y*d.y>best.x*best.x+best.y*best.y) best=d;
+                // Option B: GPUPixel 9-pair curveWarp (with O(1) per-face bounding box skip)
+                if ((slim > 1e-4f || jaw > 1e-4f) && !faces.empty()) {
+                    for (const auto& face : faces) {
+                        face.applyWarp(sx, fy, slim, jaw, w, h);
+                    }
                 }
-                sx+=best.x; fy+=best.y;
-            }
-            if (waistVal > 1e-4f) {
-                // Compact C2 Wendland hourglass torso warp: stays tight on the waist without bending adjacent arms.
-                const float wx = waistXNorm * w, wy = waistYNorm * h;
-                const float rx = std::max(32.f, 0.175f * w);
-                const float ry = std::max(36.f, 0.24f * h);
-                const float u = (sx - wx) / rx;
-                const float v = (fy - wy) / ry;
-                const float au = std::abs(u), av = std::abs(v);
-                if (au < 1.f && av < 1.f) {
-                    const float envV = portrait::wendlandC2(av);
-                    const float envH = (1.f - au * au) * (1.f - au * au);
-                    sx += (sx - wx) * (0.48f * waistVal * envV * envH);
-                    fy -= (fy - wy) * (0.05f * waistVal * envV * envH);
+                if (waistVal > 1e-4f) {
+                    const float wx = waistXNorm * w, wy = waistYNorm * h;
+                    const float rx = std::max(32.f, 0.175f * w);
+                    const float ry = std::max(36.f, 0.24f * h);
+                    const float u = (sx - wx) / rx;
+                    const float v = (fy - wy) / ry;
+                    const float au = std::abs(u), av = std::abs(v);
+                    if (au < 1.f && av < 1.f) {
+                        const float envV = portrait::wendlandC2(av);
+                        const float envH = (1.f - au * au) * (1.f - au * au);
+                        sx += (sx - wx) * (0.48f * waistVal * envV * envH);
+                        fy -= (fy - wy) * (0.05f * waistVal * envV * envH);
+                    }
+                }
+                if (!std::isfinite(fy)) fy = float(top + y);
+                if (!std::isfinite(sx)) sx = float(left + x);
+                fy=std::clamp(fy,0.f,float(h-1));
+                const int sy=int(fy), jy=std::min(sy+1,h-1);
+                sx=std::clamp(sx,0.f,float(w-1));
+                const int ix=int(sx), jx=std::min(ix+1,w-1);
+                const auto a=pixel(ix,sy), b=pixel(jx,sy);
+                float c[3];
+                const auto d=pixel(ix,jy), e=pixel(jx,jy);
+                for(int k=0;k<3;++k) {
+                    float upper=a[k]+(b[k]-a[k])*(sx-ix);
+                    float lower=d[k]+(e[k]-d[k])*(sx-ix);
+                    c[k]=(upper+(lower-upper)*(fy-sy))/4096.f;
+                }
+                const float lum=.2126f*c[0]+.7152f*c[1]+.0722f*c[2];
+                const float l=std::min(lum,1.f);
+                const float mid=4*l*(1-l);
+                const float invL=1.f-l;
+                const float hiHeadroom=lum>1.f ? (lum-1.f)*std::min(0.f,hiAmt)*.68f : 0.f;
+                const float delta=mid*(.42f*brightAmt+.34f*brillAmt*(1.4f-l))
+                    +.68f*shAmt*invL*invL*std::min(1.f,l*8)
+                    +.78f*hiAmt*l*l*std::min(1.f,invL*8)+hiHeadroom
+                    +.65f*whitesAmt*l*l*(.35f+.65f*std::min(lum,2.f))
+                    +.42f*blacksAmt*invL*invL
+                    +.18f*fadeAmt*invL*invL
+                    +(lum-.5f)*1.05f*contrAmt;
+                const float chroma=std::min(1.f,*std::max_element(c,c+3)-*std::min_element(c,c+3));
+                const float sat=std::max(0.f,satBase+vibIn*(1-chroma)*(1-chroma)*1.55f);
+                for(int k=0;k<3;++k){
+                    out->lin[(size_t(y)*cw+x)*3+k]=uint16_t(std::lround(std::clamp(
+                        (lum+delta+(c[k]-lum)*sat)*4096.f,0.f,65535.f)));
                 }
             }
-            if (!std::isfinite(fy)) fy = float(top + y);
-            if (!std::isfinite(sx)) sx = float(left + x);
-            fy=std::clamp(fy,0.f,float(h-1));
-            const int sy=int(fy), jy=std::min(sy+1,h-1);
-            sx=std::clamp(sx,0.f,float(w-1));
-            const int ix=int(sx), jx=std::min(ix+1,w-1);
-            const auto a=pixel(ix,sy), b=pixel(jx,sy);
-            float c[3];
-            const auto d=pixel(ix,jy), e=pixel(jx,jy);
-            for(int k=0;k<3;++k) {
-                float upper=a[k]+(b[k]-a[k])*(sx-ix);
-                float lower=d[k]+(e[k]-d[k])*(sx-ix);
-                c[k]=(upper+(lower-upper)*(fy-sy))/4096.f;
-            }
-            const float lum=.2126f*c[0]+.7152f*c[1]+.0722f*c[2];
-            const float l=std::min(lum,1.f);
-            const float mid=4*l*(1-l);
-            const float invL=1.f-l;
-            const float whitesAmt=std::clamp(sp[9],-1.f,1.f);
-            const float blacksAmt=std::clamp(sp[10],-1.f,1.f);
-            const float fadeAmt=std::clamp(sp[12],0.f,1.f);
-            // Highlights also recover linear RAW headroom above 1.0 when pulled negative.
-            const float hiHeadroom=lum>1.f ? (lum-1.f)*std::min(0.f,std::clamp(sp[5],-1.f,1.f))*.68f : 0.f;
-            const float delta=mid*(.42f*std::clamp(sp[0],-1.f,1.f)+.34f*std::clamp(sp[1],-1.f,1.f)*(1.4f-l))
-                +.68f*std::clamp(sp[6],-1.f,1.f)*invL*invL*std::min(1.f,l*8)
-                +.78f*std::clamp(sp[5],-1.f,1.f)*l*l*std::min(1.f,invL*8)+hiHeadroom
-                +.65f*whitesAmt*l*l*(.35f+.65f*std::min(lum,2.f))
-                +.42f*blacksAmt*invL*invL
-                +.18f*fadeAmt*invL*invL
-                +(lum-.5f)*1.05f*std::clamp(sp[2],-1.f,1.f);
-            const float chroma=std::min(1.f,*std::max_element(c,c+3)-*std::min_element(c,c+3));
-            const float satIn=std::clamp(sp[3],-1.f,1.f);
-            const float vibIn=std::clamp(sp[4],-1.f,1.f);
-            const float satBase=(satIn>=0.f ? (1.f+satIn*1.45f) : (1.f+satIn));
-            const float sat=std::max(0.f,satBase+vibIn*(1-chroma)*(1-chroma)*1.55f);
-            // Spatial ops (chromaNoise, skin smoothing, clarity, sharpness) now execute via OpenCV in OpenCvOps.kt.
-            for(int k=0;k<3;++k){
-                out->lin[(size_t(y)*cw+x)*3+k]=uint16_t(std::lround(std::clamp(
-                    (lum+delta+(c[k]-lum)*sat)*4096.f,0.f,65535.f)));
-            }
-        }
+        });
         return registerImage(out);
     } catch(const std::exception&) { return 0; }
-}
-
-// Prepare an independent linear RGB source; preserve RAW headroom, metering and grain seed.
-extern "C" JNIEXPORT jlong JNICALL
-Java_com_lx3_mfilm_nativebridge_PhotoEditor_nativePrepare(JNIEnv* env, jobject, jlong handle, jfloatArray values) {
-    if (!values) return 0;
-    const auto src = acquireImage(handle);
-    const int count = env->GetArrayLength(values);
-    if (!src || count < 26 || count > 26 + 16 * 37) return 0;
-    float p[26 + 16 * 37];
-    env->GetFloatArrayRegion(values, 0, count, p);
-    return prepareLinearImpl(src, p, count, nullptr, 0);
 }
 
 extern "C" JNIEXPORT jlong JNICALL
@@ -559,8 +599,9 @@ Java_com_lx3_mfilm_nativebridge_PhotoEditor_nativePrepareWithLiquify(
     if (!values) return 0;
     const auto src = acquireImage(handle);
     const int count = env->GetArrayLength(values);
-    if (!src || count < 26 || count > 26 + 16 * 37) return 0;
-    float p[26 + 16 * 37];
+    constexpr int kMaxParams = 26 + 16 * portrait::Face::STRIDE_V2;
+    if (!src || count < 26 || count > kMaxParams) return 0;
+    float p[kMaxParams];
     env->GetFloatArrayRegion(values, 0, count, p);
     const int liqCount = liquify ? std::min(64 * 6, env->GetArrayLength(liquify)) : 0;
     float liq[64 * 6];

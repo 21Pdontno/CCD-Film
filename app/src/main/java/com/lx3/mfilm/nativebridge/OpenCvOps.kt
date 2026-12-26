@@ -74,7 +74,6 @@ object OpenCvOps {
                 val bgrF = Mat()
                 val smoothF = Mat()
                 val invMask = Mat()
-                val ones = Mat(h, w, CvType.CV_32FC3, Scalar(1.0, 1.0, 1.0))
                 val p1 = Mat()
                 val p2 = Mat()
                 try {
@@ -99,14 +98,15 @@ object OpenCvOps {
                     Imgproc.cvtColor(maskF, mask3, Imgproc.COLOR_GRAY2BGR)
                     bgr.convertTo(bgrF, CvType.CV_32FC3)
                     smoothMat.convertTo(smoothF, CvType.CV_32FC3)
-                    Core.subtract(ones, mask3, invMask)
+                    // Avoid allocating a 144MB full-image ones Mat: invMask = 1.0 - mask3 via convertTo
+                    mask3.convertTo(invMask, CvType.CV_32FC3, -1.0, 1.0)
                     Core.multiply(smoothF, mask3, p1)
                     Core.multiply(bgrF, invMask, p2)
                     Core.add(p1, p2, bgrF)
                     bgrF.convertTo(bgr, CvType.CV_8UC3)
                 } finally {
                     smoothMat.release(); mask.release(); maskF.release(); mask3.release()
-                    bgrF.release(); smoothF.release(); invMask.release(); ones.release(); p1.release(); p2.release()
+                    bgrF.release(); smoothF.release(); invMask.release(); p1.release(); p2.release()
                 }
             }
 
@@ -250,18 +250,17 @@ object OpenCvOps {
         val darkF = Mat()
         val shadowWeight = Mat()
         val invWeight = Mat()
-        val ones = Mat(bgr.rows(), bgr.cols(), CvType.CV_32FC1, Scalar(1.0))
         try {
             Imgproc.cvtColor(bgr, lab, Imgproc.COLOR_BGR2Lab)
             Core.split(lab, channels)
             // L channel in [0, 1] as edge-preserving guidance image
             channels[0].convertTo(guideF, CvType.CV_32F, 1.0 / 255.0)
-            // Shadow-adaptive weight: shadows get 100% of strength, bright highlights keep 58% to stay vivid
-            Core.subtract(ones, guideF, darkF)
+            // Shadow-adaptive weight without allocating a 48MB full-image ones Mat
+            guideF.convertTo(darkF, CvType.CV_32F, -1.0, 1.0)
             Core.multiply(darkF, darkF, darkF) // emphasize deeper shadows smoothly
             darkF.convertTo(shadowWeight, CvType.CV_32F, (strength * 0.42).toDouble(), (strength * 0.58).toDouble())
-            Core.min(shadowWeight, ones, shadowWeight)
-            Core.subtract(ones, shadowWeight, invWeight)
+            Imgproc.threshold(shadowWeight, shadowWeight, 1.0, 1.0, Imgproc.THRESH_TRUNC)
+            shadowWeight.convertTo(invWeight, CvType.CV_32F, -1.0, 1.0)
 
             denoiseChromaPlane(channels[1], guideF, shadowWeight, invWeight, strength)
             denoiseChromaPlane(channels[2], guideF, shadowWeight, invWeight, strength)
@@ -270,7 +269,7 @@ object OpenCvOps {
             Imgproc.cvtColor(lab, bgr, Imgproc.COLOR_Lab2BGR)
         } finally {
             lab.release(); guideF.release(); darkF.release()
-            shadowWeight.release(); invWeight.release(); ones.release()
+            shadowWeight.release(); invWeight.release()
             channels.forEach { it.release() }
         }
     }

@@ -32,6 +32,8 @@ struct CustomCubeLut {
     int size = 0;
     float domainMin[3] = {0.f, 0.f, 0.f};
     float domainMax[3] = {1.f, 1.f, 1.f};
+    int shaperSize = 0;
+    std::vector<float> shaper1d; // optional leading 1D shaper LUT: shaperSize * 3 (R,G,B)
     std::vector<float> data; // size^3 * 3, R fastest
     std::string title;
 };
@@ -81,7 +83,8 @@ public:
                           LinearImage& outImg, std::string& outError);
     static bool extractRawThumb(const std::string& path, std::vector<uint8_t>& outJpeg);
     static bool fromSrgbRgba(const uint8_t* rgba, int width, int height, LinearImage& outImg,
-                             size_t rowStrideBytes = 0);
+                             size_t rowStrideBytes = 0,
+                             const uint8_t* iccProfile = nullptr, size_t iccProfileLen = 0);
 
     // Fast in-memory linear downsample for live film-roll strip thumbnails (zero re-decode)
     static bool createDownsampled(const LinearImage& src, int maxDim, LinearImage& outMini);

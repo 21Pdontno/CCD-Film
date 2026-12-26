@@ -112,16 +112,28 @@ set(LIBRAW_SOURCES
     ${LIBRAW_DIR}/src/x3f/x3f_utils_patched.cpp
 )
 
+set(LCMS2_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/lcms2)
+set(LCMS2_SOURCES
+    cmsalpha.c cmscam02.c cmscgats.c cmscnvrt.c cmserr.c cmsgamma.c cmsgmt.c
+    cmshalf.c cmsintrp.c cmsio0.c cmsio1.c cmslut.c cmsmd5.c cmsmtrx.c
+    cmsnamed.c cmsopt.c cmspack.c cmspcs.c cmsplugin.c cmsps2.c cmssamp.c
+    cmssm.c cmstypes.c cmsvirt.c cmswtpnt.c cmsxform.c)
+list(TRANSFORM LCMS2_SOURCES PREPEND "${LCMS2_DIR}/src/")
+add_library(lcms2_static STATIC ${LCMS2_SOURCES})
+target_include_directories(lcms2_static PUBLIC ${LCMS2_DIR}/include)
+target_compile_options(lcms2_static PRIVATE -O3 -w)
+
 add_library(raw_static STATIC ${LIBRAW_SOURCES})
 target_include_directories(raw_static PUBLIC ${LIBRAW_DIR})
 target_compile_definitions(raw_static PRIVATE
     LIBRAW_NOTHREADS
     NO_JASPER
-    NO_LCMS
+    USE_LCMS2
+    CMS_NO_REGISTER_KEYWORD
     USE_JPEG
     USE_ZLIB
 )
-target_link_libraries(raw_static PUBLIC ijg_static)
+target_link_libraries(raw_static PUBLIC ijg_static lcms2_static)
 target_compile_options(raw_static PRIVATE -O3 -w -fexceptions)
 
 add_library(lx3mfilm SHARED
@@ -144,6 +156,7 @@ find_library(z-lib z)
 
 target_link_libraries(lx3mfilm
     raw_static
+    lcms2_static
     ${jnigraphics-lib}
     ${log-lib}
     ${z-lib}

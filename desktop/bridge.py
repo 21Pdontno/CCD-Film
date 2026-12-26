@@ -62,32 +62,10 @@ def raster(source, output, max_dim):
         ImageOps.exif_transpose(im).convert("RGB").save(output,format="PNG")
     return True
 
-def jpeg():
-    from PIL import Image
-    import io
-    params=json.loads(sys.stdin.buffer.readline())
-    im=Image.frombytes("RGBA",tuple(params['size']),sys.stdin.buffer.read()).convert('RGB')
-    tags=Image.Exif()
-    if params['keep']:
-        try:
-            with Image.open(params['source']) as src:
-                data=src.getexif()
-                for key in (271,272,306,315,33432):
-                    if key in data: tags[key]=data[key]
-                sub=data.get_ifd(34665)
-                fields={k:sub[k] for k in (33434,33437,34855,36867,36868,37386,42036) if k in sub}
-                if fields: tags[34665]=fields
-        except (OSError,ValueError,TypeError,KeyError): pass
-    if params['film']: tags[270]=params['film']
-    tags[274]=1
-    im.save(params['output'],format='JPEG',quality=params['quality'],exif=tags)
-    return True
-
 if __name__=='__main__':
     action=sys.argv[1]
     if action=='face': result=faces(sys.argv[2])
     elif action=='raster': result=raster(*sys.argv[2:])
-    elif action=='jpeg': result=jpeg()
     elif action in ('devices','list','copy'): result=portable(action,sys.argv[2:])
     else: raise ValueError(action)
     print(json.dumps(result,ensure_ascii=True))

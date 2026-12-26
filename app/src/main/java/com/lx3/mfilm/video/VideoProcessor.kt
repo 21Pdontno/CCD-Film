@@ -24,8 +24,11 @@ import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.effect.BitmapOverlay
 import androidx.media3.effect.FrameDropEffect
+import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.SingleColorLut
+import com.google.common.collect.ImmutableList
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.Effects
@@ -50,8 +53,6 @@ import java.io.FileInputStream
 import java.nio.ByteBuffer
 import kotlin.coroutines.coroutineContext
 import kotlin.coroutines.resume
-import kotlin.math.log10
-import kotlin.math.pow
 import kotlin.math.roundToInt
 
 data class VideoInfo(
@@ -72,7 +73,6 @@ data class VideoInfo(
 object VideoProcessor {
 
     private const val LUT_SIZE = 33
-    private const val CIN_BLACK = 0.0108
 
     fun probe(context: Context, file: File): VideoInfo? = runCatching {
         if (!file.isFile) return null
@@ -132,54 +132,49 @@ object VideoProcessor {
         return out
     }
 
-    private fun linearToCineonIndex(lin: Double): Double {
-        val x = lin.coerceAtLeast(0.0) * (1.0 - CIN_BLACK) + CIN_BLACK
-        return ((685.0 + 300.0 * log10(x)) / 1023.0).coerceIn(0.0, 1.0) * (LUT_SIZE - 1)
-    }
-
-    private fun sampleCineon33(lut: ByteArray, rIdx: Double, gIdx: Double, bIdx: Double): IntArray {
-        val r0 = rIdx.toInt().coerceIn(0, LUT_SIZE - 2)
-        val g0 = gIdx.toInt().coerceIn(0, LUT_SIZE - 2)
-        val b0 = bIdx.toInt().coerceIn(0, LUT_SIZE - 2)
-        val fr = rIdx - r0
-        val fg = gIdx - g0
-        val fb = bIdx - b0
-        fun px(r: Int, g: Int, b: Int, c: Int): Double =
-            (lut[((b * LUT_SIZE + g) * LUT_SIZE + r) * 3 + c].toInt() and 0xFF).toDouble()
-        val out = IntArray(3)
-        for (c in 0..2) {
-            val c00 = px(r0, g0, b0, c) * (1.0 - fr) + px(r0 + 1, g0, b0, c) * fr
-            val c10 = px(r0, g0 + 1, b0, c) * (1.0 - fr) + px(r0 + 1, g0 + 1, b0, c) * fr
-            val c01 = px(r0, g0, b0 + 1, c) * (1.0 - fr) + px(r0 + 1, g0, b0 + 1, c) * fr
-            val c11 = px(r0, g0 + 1, b0 + 1, c) * (1.0 - fr) + px(r0 + 1, g0 + 1, b0 + 1, c) * fr
-            val c0 = c00 * (1.0 - fg) + c10 * fg
-            val c1 = c01 * (1.0 - fg) + c11 * fg
-            out[c] = (c0 * (1.0 - fb) + c1 * fb).roundToInt().coerceIn(0, 255)
+    /**
+     * Bake a 33x33x33 GPU SingleColorLut directly through our real C++ NativeFilmEngine so Media3
+     * hardware export matches ALL 43 film/CCD stocks, custom .cube LUTs, 10 print papers, B&W
+     * optical filters, chemical push contrast, and 6-band 18-channel HSL with zero duplicated math.
+     */
+    private fun buildMedia3ColorLutCube(s: DevelopSettings): Array<Array<IntArray>> {
+        val n = LUT_SIZE
+        val w = n
+        val h = n * n
+        val bytes = w * h * 4
+        val inBuf = ByteBuffer.allocateDirect(bytes)
+        val outBuf = ByteBuffer.allocateDirect(bytes)
+        for (b in 0 until n) {
+            val bv = ((b * 255) / (n - 1)).toByte()
+            for (g in 0 until n) {
+                val gv = ((g * 255) / (n - 1)).toByte()
+                for (r in 0 until n) {
+                    val rv = ((r * 255) / (n - 1)).toByte()
+                    inBuf.put(rv).put(gv).put(bv).put(0xFF.toByte())
+                }
+            }
         }
-        return out
-    }
-
-    private fun buildMedia3ColorLutCube(rgb33: ByteArray, s: DevelopSettings): Array<Array<IntArray>> {
-        val evGain = 2.0.pow((s.exposureEv + s.pushStops * 0.35f).toDouble())
-        val wR = (1.0 + s.warmth * 0.22 + s.tint * 0.10).coerceIn(0.5, 1.8)
-        val wG = (1.0 - s.tint * 0.12).coerceIn(0.5, 1.8)
-        val wB = (1.0 - s.warmth * 0.22 + s.tint * 0.08).coerceIn(0.5, 1.8)
-        val intensity = s.intensity.coerceIn(0f, 1f).toDouble()
-        val cube = Array(LUT_SIZE) { Array(LUT_SIZE) { IntArray(LUT_SIZE) } }
-        for (r in 0 until LUT_SIZE) {
-            val sr = r.toDouble() / (LUT_SIZE - 1)
-            val lr = linearToCineonIndex(sr.pow(2.2) * evGain * wR)
-            for (g in 0 until LUT_SIZE) {
-                val sg = g.toDouble() / (LUT_SIZE - 1)
-                val lg = linearToCineonIndex(sg.pow(2.2) * evGain * wG)
-                for (b in 0 until LUT_SIZE) {
-                    val sb = b.toDouble() / (LUT_SIZE - 1)
-                    val lb = linearToCineonIndex(sb.pow(2.2) * evGain * wB)
-                    val graded = sampleCineon33(rgb33, lr, lg, lb)
-                    val outR = (sr * 255.0 * (1.0 - intensity) + graded[0] * intensity).roundToInt().coerceIn(0, 255)
-                    val outG = (sg * 255.0 * (1.0 - intensity) + graded[1] * intensity).roundToInt().coerceIn(0, 255)
-                    val outB = (sb * 255.0 * (1.0 - intensity) + graded[2] * intensity).roundToInt().coerceIn(0, 255)
-                    cube[r][g][b] = Color.rgb(outR, outG, outB)
+        inBuf.rewind()
+        val colorOnly = s.copy(
+            halationScale = 0f,
+            bloomScale = 0f,
+            grainScale = 0f,
+            vignetteScale = 0f,
+            lightLeakStyle = com.lx3.mfilm.model.LightLeakStyle.NONE,
+            lightLeakStrength = 0f
+        )
+        val ok = NativeFilmEngine.renderRgbaFrame(inBuf, outBuf, w, h, colorOnly, false, 0)
+        val src = if (ok) outBuf else inBuf
+        src.rewind()
+        val cube = Array(n) { Array(n) { IntArray(n) } }
+        for (b in 0 until n) {
+            for (g in 0 until n) {
+                for (r in 0 until n) {
+                    val rv = src.get().toInt() and 0xFF
+                    val gv = src.get().toInt() and 0xFF
+                    val bv = src.get().toInt() and 0xFF
+                    src.get() // alpha
+                    cube[r][g][b] = Color.rgb(rv, gv, bv)
                 }
             }
         }
@@ -295,6 +290,9 @@ object VideoProcessor {
                 setInteger(MediaFormat.KEY_BIT_RATE, (encW * encH * 5).coerceIn(2_500_000, 10_000_000))
                 setInteger(MediaFormat.KEY_FRAME_RATE, targetFps)
                 setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
+                }
             }
             encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
             encoder.configure(fmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
@@ -326,6 +324,10 @@ object VideoProcessor {
             val bufInfo = MediaCodec.BufferInfo()
             val paint = Paint(Paint.FILTER_BITMAP_FLAG)
             val dstRect = Rect(0, 0, encW, encH)
+            // Enforce deterministic fixed-FPS video PTS instead of wall-clock lockCanvas timestamps
+            // so video stays in tight A/V sync with the trimmed audio track regardless of CPU/C++ frame time.
+            var encodedVideoFrameIdx = 0L
+            var lastVideoPtsUs = -1L
 
             fun drainEncoder(eos: Boolean) {
                 val enc = encoder ?: return
@@ -354,6 +356,10 @@ object VideoProcessor {
                             eosRetries = 0
                             val encoded = enc.getOutputBuffer(outIdx)
                             if (encoded != null && bufInfo.size > 0 && (bufInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0 && muxerStarted) {
+                                val targetPtsUs = (encodedVideoFrameIdx * 1_000_000L) / targetFps.coerceAtLeast(1)
+                                bufInfo.presentationTimeUs = if (targetPtsUs > lastVideoPtsUs) targetPtsUs else (lastVideoPtsUs + 1L)
+                                lastVideoPtsUs = bufInfo.presentationTimeUs
+                                encodedVideoFrameIdx++
                                 encoded.position(bufInfo.offset)
                                 encoded.limit(bufInfo.offset + bufInfo.size)
                                 muxer!!.writeSampleData(videoTrackIdx, encoded, bufInfo)
@@ -418,20 +424,26 @@ object VideoProcessor {
                 val aInfo = MediaCodec.BufferInfo()
                 val startUs = startMs * 1000L
                 val endUs = endMs * 1000L
+                var lastAudioPtsUs = -1L
                 while (true) {
+                    coroutineContext.ensureActive()
                     audioBuf.clear()
                     val sampleSize = ex.readSampleData(audioBuf, 0)
                     if (sampleSize < 0) break
                     val pts = ex.sampleTime
                     if (pts > endUs) break
                     if (pts >= startUs) {
-                        aInfo.offset = 0
-                        aInfo.size = sampleSize
-                        aInfo.presentationTimeUs = (pts - startUs).coerceAtLeast(0L)
-                        aInfo.flags = if ((ex.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) {
-                            MediaCodec.BUFFER_FLAG_KEY_FRAME
-                        } else 0
-                        muxer!!.writeSampleData(audioTrackIdx, audioBuf, aInfo)
+                        val relPts = (pts - startUs).coerceAtLeast(0L)
+                        if (relPts > lastAudioPtsUs) {
+                            aInfo.offset = 0
+                            aInfo.size = sampleSize
+                            aInfo.presentationTimeUs = relPts
+                            lastAudioPtsUs = relPts
+                            aInfo.flags = if ((ex.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) {
+                                MediaCodec.BUFFER_FLAG_KEY_FRAME
+                            } else 0
+                            muxer!!.writeSampleData(audioTrackIdx, audioBuf, aInfo)
+                        }
                     }
                     ex.advance()
                 }
@@ -599,10 +611,7 @@ object VideoProcessor {
                         outMp4 = tmpOut
                     )?.recycle()
                 } else {
-                    val lutSlot = settings.filmIndex.coerceIn(0, 42)
-                    val rgbBytes = NativeFilmEngine.getBuiltinLutBytes(lutSlot)
-                        ?: error("无法读取胶卷 LUT 数据")
-                    val singleColorLut = SingleColorLut.createFromCube(buildMedia3ColorLutCube(rgbBytes, settings))
+                    val singleColorLut = SingleColorLut.createFromCube(buildMedia3ColorLutCube(settings))
 
                     val mediaItemBuilder = MediaItem.Builder().setUri(Uri.fromFile(info.file))
                     if (trimStartMs > 0L || (trimEndMs in 1L until info.durationMs)) {
@@ -616,6 +625,16 @@ object VideoProcessor {
                     }
 
                     val videoEffects = mutableListOf<Effect>(singleColorLut)
+                    var dateOverlayBmp: Bitmap? = null
+                    if (settings.dateStampEnabled) {
+                        val dateText = java.text.SimpleDateFormat("''yy MM dd", java.util.Locale.US).format(java.util.Date())
+                        val ovW = info.width.coerceIn(320, 1920)
+                        val ovH = info.height.coerceIn(320, 1920)
+                        dateOverlayBmp = Bitmap.createBitmap(ovW, ovH, Bitmap.Config.ARGB_8888).also { bmp ->
+                            ExifExporter.drawDateStamp(bmp, dateText)
+                        }
+                        videoEffects.add(OverlayEffect(ImmutableList.of(BitmapOverlay.createStaticBitmapOverlay(dateOverlayBmp))))
+                    }
                     if (cinema24fps) {
                         videoEffects.add(FrameDropEffect.createDefaultFrameDropEffect(24f))
                     }
@@ -625,51 +644,55 @@ object VideoProcessor {
                         .setEffects(Effects(emptyList(), videoEffects))
                         .build()
 
-                    suspendCancellableCoroutine<Unit> { cont ->
-                        val mainHandler = Handler(Looper.getMainLooper())
-                        lateinit var transformer: Transformer
-                        val progressHolder = ProgressHolder()
-                        val poll = object : Runnable {
-                            override fun run() {
-                                if (!cont.isActive) return
-                                val state = transformer.getProgress(progressHolder)
-                                if (state == Transformer.PROGRESS_STATE_AVAILABLE) {
-                                    val frac = (progressHolder.progress / 100f).coerceIn(0.02f, 0.98f)
-                                    onProgress(frac, "GPU 硬件显影导出中 ${progressHolder.progress}%…")
+                    try {
+                        suspendCancellableCoroutine<Unit> { cont ->
+                            val mainHandler = Handler(Looper.getMainLooper())
+                            lateinit var transformer: Transformer
+                            val progressHolder = ProgressHolder()
+                            val poll = object : Runnable {
+                                override fun run() {
+                                    if (!cont.isActive) return
+                                    val state = transformer.getProgress(progressHolder)
+                                    if (state == Transformer.PROGRESS_STATE_AVAILABLE) {
+                                        val frac = (progressHolder.progress / 100f).coerceIn(0.02f, 0.98f)
+                                        onProgress(frac, "GPU 硬件显影导出中 ${progressHolder.progress}%…")
+                                    }
+                                    mainHandler.postDelayed(this, 250L)
                                 }
-                                mainHandler.postDelayed(this, 250L)
                             }
-                        }
 
-                        mainHandler.post {
-                            transformer = Transformer.Builder(context)
-                                .setVideoMimeType(MimeTypes.VIDEO_H264)
-                                .addListener(object : Transformer.Listener {
-                                    override fun onCompleted(composition: Composition, exportResult: ExportResult) {
-                                        mainHandler.removeCallbacks(poll)
-                                        if (cont.isActive) cont.resume(Unit)
-                                    }
-
-                                    override fun onError(
-                                        composition: Composition,
-                                        exportResult: ExportResult,
-                                        exportException: ExportException
-                                    ) {
-                                        mainHandler.removeCallbacks(poll)
-                                        if (cont.isActive) cont.cancel(exportException)
-                                    }
-                                })
-                                .build()
-                            transformer.start(editedItem, tmpOut.absolutePath)
-                            mainHandler.postDelayed(poll, 250L)
-                        }
-
-                        cont.invokeOnCancellation {
                             mainHandler.post {
-                                mainHandler.removeCallbacks(poll)
-                                runCatching { transformer.cancel() }
+                                transformer = Transformer.Builder(context)
+                                    .setVideoMimeType(MimeTypes.VIDEO_H264)
+                                    .addListener(object : Transformer.Listener {
+                                        override fun onCompleted(composition: Composition, exportResult: ExportResult) {
+                                            mainHandler.removeCallbacks(poll)
+                                            if (cont.isActive) cont.resume(Unit)
+                                        }
+
+                                        override fun onError(
+                                            composition: Composition,
+                                            exportResult: ExportResult,
+                                            exportException: ExportException
+                                        ) {
+                                            mainHandler.removeCallbacks(poll)
+                                            if (cont.isActive) cont.cancel(exportException)
+                                        }
+                                    })
+                                    .build()
+                                transformer.start(editedItem, tmpOut.absolutePath)
+                                mainHandler.postDelayed(poll, 250L)
+                            }
+
+                            cont.invokeOnCancellation {
+                                mainHandler.post {
+                                    mainHandler.removeCallbacks(poll)
+                                    runCatching { transformer.cancel() }
+                                }
                             }
                         }
+                    } finally {
+                        runCatching { dateOverlayBmp?.recycle() }
                     }
                 }
 

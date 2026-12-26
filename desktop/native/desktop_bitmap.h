@@ -6,10 +6,11 @@ constexpr int ANDROID_BITMAP_RESULT_SUCCESS=0, ANDROID_BITMAP_FORMAT_RGBA_8888=1
 inline int AndroidBitmap_getInfo(JNIEnv* env,jobject bitmap,AndroidBitmapInfo* info) {
     if (!env || !bitmap || !info) return -1;
     auto cls=env->GetObjectClass(bitmap);
-    if (!cls) return -1;
+    if (!cls) { if (env->ExceptionCheck()) env->ExceptionClear(); return -1; }
     auto wFid = env->GetFieldID(cls,"width","I");
     auto hFid = env->GetFieldID(cls,"height","I");
-    if (!wFid || !hFid) return -1;
+    env->DeleteLocalRef(cls);
+    if (!wFid || !hFid) { if (env->ExceptionCheck()) env->ExceptionClear(); return -1; }
     jint w = env->GetIntField(bitmap, wFid);
     jint h = env->GetIntField(bitmap, hFid);
     if (w <= 0 || h <= 0 || w > 32768 || h > 32768) return -1;
@@ -24,15 +25,18 @@ inline int AndroidBitmap_lockPixels(JNIEnv* env,jobject bitmap,void** pixels) {
     AndroidBitmapInfo info;
     if (AndroidBitmap_getInfo(env, bitmap, &info) != ANDROID_BITMAP_RESULT_SUCCESS) return -1;
     auto cls=env->GetObjectClass(bitmap);
-    if (!cls) return -1;
+    if (!cls) { if (env->ExceptionCheck()) env->ExceptionClear(); return -1; }
     auto bufFid = env->GetFieldID(cls,"pixels","Ljava/nio/ByteBuffer;");
-    if (!bufFid) return -1;
+    env->DeleteLocalRef(cls);
+    if (!bufFid) { if (env->ExceptionCheck()) env->ExceptionClear(); return -1; }
     auto buffer=env->GetObjectField(bitmap, bufFid);
-    if (!buffer) return -1;
+    if (!buffer) { if (env->ExceptionCheck()) env->ExceptionClear(); return -1; }
     uint64_t need = static_cast<uint64_t>(info.width) * static_cast<uint64_t>(info.height) * 4ULL;
     jlong cap = env->GetDirectBufferCapacity(buffer);
-    if (cap < 0 || static_cast<uint64_t>(cap) < need) return -1;
-    *pixels=env->GetDirectBufferAddress(buffer);
-    return *pixels ? ANDROID_BITMAP_RESULT_SUCCESS : -1;
+    void* addr = (cap >= 0 && static_cast<uint64_t>(cap) >= need) ? env->GetDirectBufferAddress(buffer) : nullptr;
+    env->DeleteLocalRef(buffer);
+    if (!addr) return -1;
+    *pixels = addr;
+    return ANDROID_BITMAP_RESULT_SUCCESS;
 }
 inline int AndroidBitmap_unlockPixels(JNIEnv*,jobject) {return 0;}

@@ -32,9 +32,11 @@
 -keep class me.jahnen.libaums.** { *; }
 -dontwarn me.jahnen.libaums.**
 
-# Keep metadata-extractor and ZXing
+# Keep metadata-extractor, Adobe XMP Core, and ZXing
 -keep class com.drew.** { *; }
 -dontwarn com.drew.**
+-keep class com.adobe.internal.xmp.** { *; }
+-dontwarn com.adobe.internal.xmp.**
 -keep class com.google.zxing.** { *; }
 
 # Ktor / OkHttp / Coroutines / OpenAI client

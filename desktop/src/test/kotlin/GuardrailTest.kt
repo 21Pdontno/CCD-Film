@@ -2,6 +2,7 @@ import com.lx3.mfilm.ai.*
 import com.lx3.mfilm.export.FrameRenderer
 import com.lx3.mfilm.model.*
 import com.lx3.mfilm.nativebridge.NativeFilmEngine
+import com.lx3.mfilm.nativebridge.PhotoEditor
 import com.lx3.mfilm.nativebridge.YuNetFaceDetector
 import com.lx3.mfilm.platform.Bitmap
 import com.lx3.mfilm.platform.Context
@@ -360,5 +361,85 @@ fun main() {
     }
     println("[PASS 13] Desktop DPAPI + SQLDelight atomic upsert + NaN sanitize + compaction cursor")
 
-    println("\nALL 13 GUARDRAIL TESTS PASSED!")
+    // 14. Phase 3 regressions: Option B GPUPixel curveWarp (21-pt), 1D+3D .cube shaper, MotionPhotoCodec xmpcore preservation
+    val portraitFile = File("""D:\LX3-MFilm\scratch\pexels_samples\01_portrait.jpg""")
+    val portraitBmp = Bitmap.from(ImageIO.read(portraitFile))
+    val pDets = YuNetFaceDetector.detect(yunetFile.absolutePath, portraitBmp, maxDim = 1024)
+    check(pDets.isNotEmpty()) { "Portrait YuNet detection must find face" }
+    val pFace = pDets.first().toFallbackFaceRegion(portraitBmp.width, portraitBmp.height)
+    check(pFace.contour.size == 42) { "Expected 21-point (42-float) contour layout, got ${pFace.contour.size}" }
+    val pHandle = NativeFilmEngine.loadBitmapToHandle(portraitBmp)
+    check(pHandle != 0L) { "Failed to load portrait handle" }
+    try {
+        val baseOut = PhotoEditor.renderSource(pHandle, PhotoAdjustments(), pFace, original = false) { h, bmp ->
+            NativeFilmEngine.render(h, DevelopSettings(), false, bmp)
+        }!!
+        val slimOut = PhotoEditor.renderSource(
+            pHandle,
+            PhotoAdjustments(slim = 0.70f, jawTrim = 0.45f, chromaNoise = 0.25f, smooth = 0.20f),
+            pFace,
+            original = false
+        ) { h, bmp ->
+            NativeFilmEngine.render(h, DevelopSettings(), false, bmp)
+        }!!
+        val bBuf = baseOut.pixels.duplicate().apply { rewind() }
+        val sBuf = slimOut.pixels.duplicate().apply { rewind() }
+        var diffPixels = 0
+        val totalPx = baseOut.width * baseOut.height
+        for (i in 0 until totalPx) {
+            val dr = kotlin.math.abs((bBuf.get().toInt() and 0xFF) - (sBuf.get().toInt() and 0xFF))
+            val dg = kotlin.math.abs((bBuf.get().toInt() and 0xFF) - (sBuf.get().toInt() and 0xFF))
+            val db = kotlin.math.abs((bBuf.get().toInt() and 0xFF) - (sBuf.get().toInt() and 0xFF))
+            bBuf.get(); sBuf.get()
+            if (dr + dg + db > 12) diffPixels++
+        }
+        check(diffPixels > 500) { "Option B slimming + OpenCV spatial pass must noticeably transform portrait (diffPixels=$diffPixels)" }
+    } finally {
+        NativeFilmEngine.releaseHandle(pHandle)
+    }
+
+    // 1D shaper + 3D .cube LUT test (Resolve header declares LUT_1D_SIZE & LUT_3D_SIZE before data rows)
+    val shaperCube = buildString {
+        appendLine("TITLE \"Phase3 Shaper Test\"")
+        appendLine("LUT_1D_SIZE 4")
+        appendLine("LUT_3D_SIZE 2")
+        appendLine("0.0 0.0 0.0")
+        appendLine("0.35 0.35 0.35")
+        appendLine("0.70 0.70 0.70")
+        appendLine("1.0 1.0 1.0")
+        for (b in 0..1) for (g in 0..1) for (r in 0..1) appendLine("$r.0 $g.0 $b.0")
+    }
+    val cubeRes = NativeFilmEngine.loadCustomCube(shaperCube.toByteArray(Charsets.UTF_8))
+    check(cubeRes.isSuccess) { "1D+3D .cube shaper load failed: ${cubeRes.exceptionOrNull()}" }
+
+    // MotionPhotoCodec xmpcore: verify APP0 order, existing XMP tag preservation & MP4 byte-exact roundtrip
+    val coverRaw = portraitFile.readBytes()
+    val fakeMp4 = File.createTempFile("mp_p3_", ".mp4")
+    val muxedMv = File.createTempFile("mv_p3_", ".jpg")
+    val extMp4 = File.createTempFile("ex_p3_", ".mp4")
+    try {
+        val mp4Payload = ByteArray(4096) { i -> (i * 31).toByte() }
+        // Valid ISO-BMFF ftyp box header (size=20, 'ftyp', 'isom', minor=0, compat='isom')
+        mp4Payload[0] = 0; mp4Payload[1] = 0; mp4Payload[2] = 0; mp4Payload[3] = 20
+        "ftypisom\u0000\u0000\u0000\u0000isom".toByteArray(Charsets.ISO_8859_1).copyInto(mp4Payload, 4)
+        fakeMp4.writeBytes(mp4Payload)
+        MotionPhotoCodec.muxMotionPhoto(coverRaw, fakeMp4, 420_000L, muxedMv)
+        val muxBytes = muxedMv.readBytes()
+        // If source had JFIF APP0 (FF E0), verify APP0 remains immediately after SOI (FF D8)
+        if (coverRaw.size > 4 && coverRaw[2] == 0xFF.toByte() && coverRaw[3] == 0xE0.toByte()) {
+            check(muxBytes[2] == 0xFF.toByte() && muxBytes[3] == 0xE0.toByte()) {
+                "MotionPhotoCodec must preserve JFIF APP0 right after SOI!"
+            }
+        }
+        check(MotionPhotoCodec.isMotionPhoto(muxedMv)) { "xmpcore muxed MVIMG not detected as MotionPhoto" }
+        val ext = MotionPhotoCodec.extractMotionPhoto(muxedMv, extMp4)
+        check(ext != null && ext.presentationTimestampUs == 420_000L && extMp4.readBytes().contentEquals(mp4Payload)) {
+            "xmpcore MotionPhoto roundtrip mismatch: ts=${ext?.presentationTimestampUs}"
+        }
+    } finally {
+        fakeMp4.delete(); muxedMv.delete(); extMp4.delete()
+    }
+    println("[PASS 14] Option B GPUPixel curveWarp (21-pt) + 1D/3D .cube shaper + xmpcore MotionPhoto APP0/roundtrip")
+
+    println("\nALL 14 GUARDRAIL TESTS PASSED!")
 }

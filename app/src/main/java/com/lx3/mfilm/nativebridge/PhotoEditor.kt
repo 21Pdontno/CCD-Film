@@ -4,17 +4,23 @@ import com.lx3.mfilm.platform.*
 import com.lx3.mfilm.model.FaceRegion
 import com.lx3.mfilm.model.PhotoAdjustments
 
-internal val faceIndices = listOf(33,263,1,61,291,234,454,93,323,132,361,58,288,172,397,136,365)
+// 21 MediaPipe landmarks: outer eyes (33,263), nose tip (1), mouth corners (61,291),
+// 6 L/R cheek-jaw contour pairs (234..365), plus GPUPixel curveWarp targets (195,197,5) and chin tip (152).
+internal val faceIndices = listOf(33,263,1,61,291,234,454,93,323,132,361,58,288,172,397,136,365,195,197,5,152)
 
 object PhotoEditor {
     fun locateFace(context: Context, src: Bitmap) = PlatformLandmarks.locateFace(context,src)
 
-    // 26 controls followed by 37 floats per active (non-skipped) face. No landmark data enters saved recipes.
+    // 26 controls followed by 45 floats per active (non-skipped) face. No landmark data enters saved recipes.
     private fun FaceRegion?.geometry(skippedIndices: Set<Int>): FloatArray {
         if (this == null) return floatArrayOf()
         return activeFaces(skippedIndices).flatMap { f ->
-            listOf(f.x, f.y, f.eyeSpan) + if (f.contour.size == 34) f.contour else
-                listOf(f.leftJawX, f.leftJawY, f.rightJawX, f.rightJawY) + List(30) { 0f }
+            val c = when (f.contour.size) {
+                42 -> f.contour
+                34 -> f.contour + List(8) { 0f }
+                else -> listOf(f.leftJawX, f.leftJawY, f.rightJawX, f.rightJawY) + List(38) { 0f }
+            }
+            listOf(f.x, f.y, f.eyeSpan) + c
         }.toFloatArray()
     }
 
@@ -58,6 +64,5 @@ object PhotoEditor {
         } finally { if(prepared!=handle) NativeFilmEngine.releaseHandle(prepared) }
     }
 
-    private external fun nativePrepare(handle:Long, parameters:FloatArray):Long
     private external fun nativePrepareWithLiquify(handle:Long, parameters:FloatArray, liquify:FloatArray):Long
 }

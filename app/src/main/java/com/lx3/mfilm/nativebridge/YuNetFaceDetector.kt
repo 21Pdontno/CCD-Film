@@ -84,8 +84,9 @@ object YuNetFaceDetector {
             val rightJawX = ((cx * w + ax * halfW * 0.88f + px * jawDown * 0.68f) / w).coerceIn(0f, 1f)
             val rightJawY = ((cy * h + ay * halfW * 0.88f + py * jawDown * 0.68f) / h).coerceIn(0f, 1f)
 
-            // Match portrait.h's 17-point contour layout: outer eyes, nose, mouth corners, 6 L/R contour pairs
-            val contour = ArrayList<Float>(34)
+            // Match portrait.h's 21-point contour layout: outer eyes, nose, mouth corners, 6 L/R contour pairs,
+            // plus nose bridge/ridge targets (195, 197, 5) and chin tip (152) along the tilted eye axis.
+            val contour = ArrayList<Float>(42)
             contour.add(ex1); contour.add(ey1)
             contour.add(ex2); contour.add(ey2)
             contour.add(nx); contour.add(ny)
@@ -103,6 +104,21 @@ object YuNetFaceDetector {
                 contour.add(lx); contour.add(ly)
                 contour.add(rx); contour.add(ry)
             }
+            // Extra 4 GPUPixel reference points: 195, 197, 5 (nose ridge) & 152 (chin tip)
+            val n195x = (cx + (nx - cx) * 0.45f).coerceIn(0f, 1f)
+            val n195y = (cy + (ny - cy) * 0.45f).coerceIn(0f, 1f)
+            val n197x = (cx + (nx - cx) * 0.25f).coerceIn(0f, 1f)
+            val n197y = (cy + (ny - cy) * 0.25f).coerceIn(0f, 1f)
+            val n5x = (cx + (nx - cx) * 0.72f).coerceIn(0f, 1f)
+            val n5y = (cy + (ny - cy) * 0.72f).coerceIn(0f, 1f)
+            val mouthMidX = (mx1 + mx2) * 0.5f
+            val mouthMidY = (my1 + my2) * 0.5f
+            val chinX = ((mouthMidX * w + px * jawDown * 0.42f) / w).coerceIn(0f, 1f)
+            val chinY = ((mouthMidY * h + py * jawDown * 0.42f) / h).coerceIn(0f, 1f)
+            contour.add(n195x); contour.add(n195y)
+            contour.add(n197x); contour.add(n197y)
+            contour.add(n5x); contour.add(n5y)
+            contour.add(chinX); contour.add(chinY)
             return FaceRegion(cx, cy, span, leftJawX, leftJawY, rightJawX, rightJawY, contour = contour)
         }
     }
