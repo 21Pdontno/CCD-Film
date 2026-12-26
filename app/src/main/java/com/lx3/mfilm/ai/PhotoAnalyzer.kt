@@ -18,8 +18,11 @@ import org.opencv.core.MatOfDouble
 import org.opencv.core.Rect
 import org.opencv.core.Size
 import org.opencv.imgproc.Imgproc
-import java.util.Calendar
+import kotlinx.serialization.Serializable
+import java.time.Instant
+import java.time.ZoneId
 
+@Serializable
 data class PhotoMetrics(
     val key: String,
     val baseName: String,
@@ -194,8 +197,7 @@ object PhotoAnalyzer {
             if (sh == null && eh == null) return@filter true
             val ts = metricsByKey[photoCatalogKey(item)]?.captureMs ?: item.lastModified
             if (ts <= 0L) return@filter true
-            val cal = Calendar.getInstance().apply { timeInMillis = ts }
-            val hour = cal.get(Calendar.HOUR_OF_DAY)
+            val hour = Instant.ofEpochMilli(ts).atZone(ZoneId.systemDefault()).hour
             when {
                 sh != null && eh != null && sh <= eh -> hour in sh..eh
                 sh != null && eh != null -> hour >= sh || hour <= eh
@@ -387,5 +389,72 @@ object PhotoAnalyzer {
             updates[key] = prev.copy(settings = nextS)
         }
         return updates
+    }
+
+    /** Real OpenCV 32-bin RGB + luminance histogram for the in-chat HistogramDiagnosticWidget. */
+    fun computeHistogram(bmp: Bitmap, metricsHint: PhotoMetrics? = null): HistogramData {
+        if (!ensureCv() || bmp.width < 4 || bmp.height < 4) return HistogramData(valid = false)
+        val rgba = Mat(bmp.height, bmp.width, CvType.CV_8UC4)
+        val bgr = Mat()
+        val gray = Mat()
+        val ch = ArrayList<Mat>(3)
+        try {
+            rgba.put(0, 0, bmp.readRgbaBytes())
+            Imgproc.cvtColor(rgba, bgr, Imgproc.COLOR_RGBA2BGR)
+            Imgproc.cvtColor(bgr, gray, Imgproc.COLOR_BGR2GRAY)
+            Core.split(bgr, ch)
+
+            fun calcBins(mat: Mat): IntArray {
+                val hist = Mat()
+                val ranges = org.opencv.core.MatOfFloat(0f, 256f)
+                val size = org.opencv.core.MatOfInt(32)
+                try {
+                    Imgproc.calcHist(listOf(mat), org.opencv.core.MatOfInt(0), Mat(), hist, size, ranges)
+                    val out = IntArray(32)
+                    val arr = FloatArray(1)
+                    for (i in 0 until 32) {
+                        hist.get(i, 0, arr)
+                        out[i] = arr[0].toInt()
+                    }
+                    return out
+                } finally {
+                    hist.release(); ranges.release(); size.release()
+                }
+            }
+
+            val total = (bmp.width * bmp.height).toDouble().coerceAtLeast(1.0)
+            val hiMask = Mat()
+            val loMask = Mat()
+            val overRatio: Double
+            val underRatio: Double
+            val avgLuma: Double
+            try {
+                avgLuma = (Core.mean(gray).`val`[0] / 255.0).coerceIn(0.0, 1.0)
+                Imgproc.threshold(gray, hiMask, 247.0, 255.0, Imgproc.THRESH_BINARY)
+                Imgproc.threshold(gray, loMask, 10.0, 255.0, Imgproc.THRESH_BINARY_INV)
+                overRatio = Core.countNonZero(hiMask) / total
+                underRatio = Core.countNonZero(loMask) / total
+            } finally {
+                hiMask.release(); loMask.release()
+            }
+            val bgrMean = Core.mean(bgr).`val`
+            val warmCast = ((bgrMean[2] - bgrMean[0]) / 255.0).coerceIn(-1.0, 1.0)
+            return HistogramData(
+                lumaBins = calcBins(gray),
+                bBins = calcBins(ch[0]),
+                gBins = calcBins(ch[1]),
+                rBins = calcBins(ch[2]),
+                avgLuma = metricsHint?.avgLuma ?: avgLuma,
+                overexposedRatio = metricsHint?.overexposedRatio ?: overRatio,
+                underexposedRatio = metricsHint?.underexposedRatio ?: underRatio,
+                colorCastWarm = metricsHint?.colorCastWarm ?: warmCast,
+                sharpness = metricsHint?.sharpness ?: 0.0,
+                valid = true
+            )
+        } catch (_: Throwable) {
+            return HistogramData(valid = false)
+        } finally {
+            rgba.release(); bgr.release(); gray.release(); ch.forEach { it.release() }
+        }
     }
 }

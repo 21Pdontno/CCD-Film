@@ -2,6 +2,17 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
+    id("org.jetbrains.kotlin.plugin.serialization")
+    id("app.cash.sqldelight")
+}
+
+sqldelight {
+    databases {
+        create("DarkroomDatabase") {
+            packageName.set("com.lx3.mfilm.db")
+            srcDirs("src/main/sqldelight")
+        }
+    }
 }
 
 android {
@@ -31,7 +42,8 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -70,7 +82,6 @@ android {
 }
 
 dependencies {
-    implementation("com.google.code.gson:gson:2.10.1")
     implementation("com.google.mediapipe:tasks-vision:0.10.21")
     val composeBom = platform("androidx.compose:compose-bom:2024.10.01")
     implementation(composeBom)
@@ -106,11 +117,18 @@ dependencies {
     implementation("androidx.media3:media3-common:1.4.1")
     // Official ZXing core for standards-compliant QR codes on recipe share cards (Apache-2.0)
     implementation("com.google.zxing:core:3.5.3")
-    // Mature open-source OpenAI/DeepSeek Kotlin SDK (streaming + typed Function Calling) & Compose M3 Markdown
-    implementation("com.aallam.openai:openai-client:4.0.1")
+    // Mature open-source OpenAI/DeepSeek Kotlin SDK (streaming + reasoningContent + typed Function Calling) & Compose M3 Markdown
+    implementation("com.aallam.openai:openai-client:4.1.0")
     implementation("io.ktor:ktor-client-okhttp:3.0.2")
+    implementation("io.ktor:ktor-client-content-negotiation:3.0.2")
+    implementation("io.ktor:ktor-serialization-kotlinx-json:3.0.2")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
     implementation("com.mikepenz:multiplatform-markdown-renderer-m3:0.29.0")
+    // Official SQLDelight cross-platform SQLite persistence (replaces flat JSON / SharedPreferences pseudo-DBs)
+    implementation("app.cash.sqldelight:android-driver:2.0.2")
+    implementation("app.cash.sqldelight:coroutines-extensions:2.0.2")
+    // Official Jetpack WorkManager for resilient background darkroom scan/analysis jobs
+    implementation("androidx.work:work-runtime-ktx:2.9.1")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

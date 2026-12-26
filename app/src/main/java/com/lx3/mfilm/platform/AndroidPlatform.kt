@@ -96,6 +96,28 @@ private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
 private const val AI_SECRET_ALIAS = "ccd_film_ai_key_v1"
 private const val ENC_PREFIX = "ENCv1:"
 
+private val dataStoreCache = java.util.concurrent.ConcurrentHashMap<String, androidx.datastore.core.DataStore<androidx.datastore.preferences.core.Preferences>>()
+
+fun darkroomPrefsDataStore(
+    context: Context,
+    name: String
+): androidx.datastore.core.DataStore<androidx.datastore.preferences.core.Preferences> {
+    val appCtx = context.applicationContext ?: context
+    val dsFile = File(File(appCtx.filesDir, "datastore").apply { mkdirs() }, "$name.preferences_pb").canonicalFile
+    return dataStoreCache.computeIfAbsent(dsFile.absolutePath) { path ->
+        androidx.datastore.preferences.core.PreferenceDataStoreFactory.createWithPath(
+            produceFile = { okio.Path.run { path.toPath() } }
+        )
+    }
+}
+
+fun readLegacyPrefSnapshot(context: Context, prefsName: String): Map<String, Any?> = runCatching {
+    val appCtx = context.applicationContext ?: context
+    appCtx.getSharedPreferences(prefsName, android.content.Context.MODE_PRIVATE).all.toMap()
+}.getOrDefault(emptyMap())
+
+fun isSecretEncrypted(stored: String): Boolean = stored.startsWith(ENC_PREFIX)
+
 private fun getOrCreateSecretKey(): javax.crypto.SecretKey {
     val ks = java.security.KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
     (ks.getKey(AI_SECRET_ALIAS, null) as? javax.crypto.SecretKey)?.let { return it }
@@ -117,22 +139,21 @@ private fun getOrCreateSecretKey(): javax.crypto.SecretKey {
     return kg.generateKey()
 }
 
+/**
+ * Encrypts user API keys via AndroidKeyStore AES-256-GCM.
+ * Never swallows encryption errors by returning "" (which previously wiped saved keys silently).
+ */
 fun protectSecret(plain: String): String {
     if (plain.isEmpty()) return ""
-    return runCatching {
-        val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, getOrCreateSecretKey())
-        val ivB64 = java.util.Base64.getEncoder().encodeToString(cipher.iv)
-        val ctB64 = java.util.Base64.getEncoder().encodeToString(cipher.doFinal(plain.toByteArray(Charsets.UTF_8)))
-        "$ENC_PREFIX$ivB64:$ctB64"
-    }.onFailure {
-        android.util.Log.w("AndroidPlatform", "Keystore encrypt unavailable", it)
-    }.getOrDefault("")
+    val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+    cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, getOrCreateSecretKey())
+    val ivB64 = java.util.Base64.getEncoder().encodeToString(cipher.iv)
+    val ctB64 = java.util.Base64.getEncoder().encodeToString(cipher.doFinal(plain.toByteArray(Charsets.UTF_8)))
+    return "$ENC_PREFIX$ivB64:$ctB64"
 }
 
 fun unprotectSecret(stored: String): String {
     if (stored.isEmpty()) return ""
-    // Backward compatibility: caller may migrate legacy plaintext on load
     if (!stored.startsWith(ENC_PREFIX)) return stored
     return runCatching {
         val parts = stored.removePrefix(ENC_PREFIX).split(':', limit = 2)

@@ -152,6 +152,8 @@ class MainViewModel @JvmOverloads constructor(application: Application, autoConn
     var onCatalogChangedByAi: ((Map<String, PhotoCatalogEntry>) -> Unit)? = null
     /** Optional hook so Desktop Studio handles confirmed AI batch exports using its own output dir. */
     var desktopBatchExportHandler: ((List<CameraPhotoItem>, Boolean, String) -> Unit)? = null
+    /** Optional Android WorkManager hook for OS-resilient background scans of local file paths. */
+    var onScheduleOsBackgroundScan: ((List<String>) -> Unit)? = null
 
     fun syncExternalCatalogEntries(entries: Map<String, PhotoCatalogEntry>) {
         if (entries.isEmpty()) return
@@ -205,15 +207,152 @@ class MainViewModel @JvmOverloads constructor(application: Application, autoConn
     }
 
     private val chatStore = com.lx3.mfilm.ai.DarkroomChatStore(appContext)
+    val jobQueue = com.lx3.mfilm.ai.DarkroomJobQueue(appContext)
     private val _chatState = MutableStateFlow(
         com.lx3.mfilm.ui.screens.AiChatUiState(
             sessions = chatStore.listSessions().ifEmpty {
                 listOf(chatStore.getOrCreateForProject("default", "默认暗房项目"))
-            }
+            },
+            backgroundJobs = jobQueue.jobs.value
         ).let { st -> st.copy(activeSessionId = st.sessions.firstOrNull()?.id) }
     )
     val chatState: StateFlow<com.lx3.mfilm.ui.screens.AiChatUiState> = _chatState.asStateFlow()
     private var chatJob: Job? = null
+
+    init {
+        workScope.launch {
+            jobQueue.jobs.collect { list ->
+                _chatState.value = _chatState.value.copy(backgroundJobs = list)
+            }
+        }
+    }
+
+    fun setChatAgentMode(mode: com.lx3.mfilm.ai.AgentMode) {
+        val sid = _chatState.value.activeSession?.id ?: return
+        chatStore.setAgentMode(sid, mode)
+        refreshChatSessions()
+        showToast(if (mode == com.lx3.mfilm.ai.AgentMode.DISCUSS) "已切到探讨模式（只聊方向不动图）" else "已切到共改模式（AI 可联动控件）")
+    }
+
+    fun toggleChatDeepThinking() {
+        val sess = _chatState.value.activeSession ?: return
+        val next = !sess.deepThinking
+        chatStore.setDeepThinking(sess.id, next)
+        refreshChatSessions()
+        showToast(if (next) "已开启深度思考模式（自动切换推理模型）" else "已关闭深度思考模式")
+    }
+
+    fun toggleChatLockDomain(domainId: String) {
+        val sid = _chatState.value.activeSession?.id ?: return
+        val updated = chatStore.toggleLockedDomain(sid, domainId)
+        refreshChatSessions()
+        val label = com.lx3.mfilm.ai.DarkroomLockDomain.entries.firstOrNull { it.id == domainId }?.label ?: domainId
+        val locked = updated?.safeLockedDomains?.contains(domainId) == true
+        showToast(if (locked) "已锁定「$label」· AI 不可改动" else "已解锁「$label」")
+    }
+
+    fun saveChatProjectMemory(memory: com.lx3.mfilm.ai.ProjectMemoryBrief) {
+        val sid = _chatState.value.activeSession?.id ?: return
+        chatStore.updateProjectMemory(sid) { memory }
+        refreshChatSessions()
+        showToast("已保存本项目长期美学档案")
+    }
+
+    fun toggleManualWidget(widget: com.lx3.mfilm.ai.DarkroomWidgetType) {
+        val cur = _chatState.value.manualWidgets
+        val next = if (widget in cur) cur - widget else (cur + widget).takeLast(4)
+        _chatState.value = _chatState.value.copy(manualWidgets = next)
+    }
+
+    fun pushAiWidgets(widgets: List<com.lx3.mfilm.ai.DarkroomWidgetType>) {
+        if (widgets.isEmpty()) return
+        val next = (_chatState.value.manualWidgets + widgets).distinct().takeLast(4)
+        _chatState.value = _chatState.value.copy(manualWidgets = next)
+    }
+
+    fun cancelBackgroundJob(jobId: String) {
+        jobQueue.cancel(jobId)
+        showToast("已取消后台任务")
+    }
+
+    /** Revert only the latest AI-authored commit while preserving human-only edits when possible. */
+    fun revertLastAiOnlyCommit() {
+        val session = _chatState.value.activeSession ?: return
+        val activeKey = _editorState.value.activePhoto?.let(::photoCatalogKey)
+        val lastAi = session.safeCommits.lastOrNull {
+            !it.isOriginal && it.safeAuthor == "AI" && (it.isBatch || activeKey == null || it.photoKey == activeKey)
+        } ?: run {
+            showToast("当前没有可回退的 AI 版本")
+            return
+        }
+        if (lastAi.isBatch) {
+            revertAiBatchCommit(lastAi.id)
+        } else {
+            val parent = session.safeCommits.firstOrNull { it.id == lastAi.parentId && (it.photoKey == null || it.photoKey == lastAi.photoKey) }
+                ?: session.safeCommits.firstOrNull { it.isOriginal && it.photoKey == lastAi.photoKey }
+            if (parent != null) checkoutAiCommit(parent.id) else undo()
+        }
+    }
+
+    /** Notify the AI collaboration context of a deliberate human edit from the main Editor/Desktop sliders. */
+    fun notifyHumanEditForAi(note: String) {
+        recordManualTweakNote("手调·$note")
+    }
+
+    /** Render a clean ungraded miniature for SplitCompareWidget without altering preview state. */
+    suspend fun renderOriginalMiniForSplit(): Bitmap? = withContext(Dispatchers.IO) {
+        val handle = previewHandle
+        if (handle == 0L) return@withContext null
+        val mini = NativeFilmEngine.createMiniHandle(handle, 480)
+        if (mini == 0L) return@withContext null
+        try {
+            val (w, h) = NativeFilmEngine.getImageSize(mini) ?: return@withContext null
+            val out = Bitmap.createBitmap(w, h, argbConfig)
+            if (NativeFilmEngine.render(mini, DevelopSettings(), true, out)) out else {
+                out.recycle(); null
+            }
+        } finally {
+            NativeFilmEngine.releaseHandle(mini)
+        }
+    }
+
+    /** Apply live external MCP adjustments respecting locked domains, portrait warp guardrail, and AI glow. */
+    suspend fun applyExternalLiveAdjustments(args: kotlinx.serialization.json.JsonObject, label: String = "外部MCP调色"): Result<String> = runCatching {
+        check(_editorState.value.activePhoto != null) { "桌面端当前未打开照片" }
+        val sess = _chatState.value.activeSession ?: run { syncChatProjectForCurrentSource(); _chatState.value.activeSession }
+        val before = _editorState.value.settings
+        val (rawPatched, notes) = com.lx3.mfilm.ai.DarkroomChatAgent.patchSettingsFromJson(before, args, _filmStocks.value)
+        val locks = sess?.safeLockedDomains.orEmpty()
+        val (patched, blocked) = com.lx3.mfilm.ai.DarkroomToolCore.applyWithLocks(before, rawPatched, locks)
+        val diffChips = com.lx3.mfilm.ai.DarkroomVersionUtils.computeDiffChips(before, patched, _filmStocks.value)
+        withContext(Dispatchers.Main.immediate) {
+            updateSettings { patched }
+        }
+        renderJob?.join()
+        val touchedDomains = diffChips.mapNotNull { com.lx3.mfilm.ai.DarkroomToolCore.domainForKey(it.key)?.id }.toSet()
+        _chatState.value = _chatState.value.copy(
+            lastAiTouchedDomains = touchedDomains,
+            lastAiTouchedLabel = notes.take(3).joinToString("·").ifBlank { label },
+            lastAiTouchedMs = System.currentTimeMillis()
+        )
+        if (sess != null && diffChips.isNotEmpty()) {
+            val active = _editorState.value.activePhoto
+            if (active != null) {
+                val key = photoCatalogKey(active)
+                chatStore.ensureOriginalCommit(sess.id, key, null)
+                val snap = _editorState.value.previewBitmap?.let { bmp ->
+                    withContext(Dispatchers.IO) { chatStore.saveSnapshot("mcp_${System.currentTimeMillis()}", bmp) }
+                }
+                chatStore.addSingleCommit(sess.id, key, label, patched, diffChips, snap, author = "AI")
+                refreshChatSessions()
+            }
+        }
+        buildString {
+            append("已实时更新桌面画布：")
+            append(notes.take(6).joinToString(" · ").ifBlank { "无变更" })
+            if (blocked.isNotEmpty()) append("（已尊重锁：${blocked.joinToString("、")}）")
+        }
+    }
 
     private fun currentProjectKeyAndTitle(): Pair<String, String> {
         val photos = usbPhotos.value
@@ -378,7 +517,9 @@ class MainViewModel @JvmOverloads constructor(application: Application, autoConn
     private fun recordManualTweakNote(note: String) {
         val sid = _chatState.value.activeSession?.id ?: return
         chatStore.updateSession(sid) { sess ->
-            sess.copy(manualTweakNotes = (sess.safeManualTweakNotes + note).takeLast(6))
+            val clean = note.trim().take(36)
+            val prev = sess.safeManualTweakNotes.filterNot { it == clean }
+            sess.copy(manualTweakNotes = (prev + clean).takeLast(12))
         }
         refreshChatSessions()
     }
@@ -761,7 +902,9 @@ class MainViewModel @JvmOverloads constructor(application: Application, autoConn
             sessions = chatStore.listSessions(),
             activeSessionId = activeSession.id,
             isSending = true,
-            statusText = "正在连接 DeepSeek 暗房主理人…"
+            statusText = "正在连接 DeepSeek 暗房主理人…",
+            streamingText = null,
+            streamingReasoning = null
         )
 
         val host = object : com.lx3.mfilm.ai.DarkroomToolHost {
@@ -769,6 +912,63 @@ class MainViewModel @JvmOverloads constructor(application: Application, autoConn
             override fun getSavedRecipeNames(): List<String> = recipes.value.map { it.name }
             override fun getCurrentSettings(): DevelopSettings = _editorState.value.settings
             override fun getActivePhotoName(): String? = _editorState.value.activePhoto?.baseName
+            override fun getAgentMode(): com.lx3.mfilm.ai.AgentMode =
+                (chatStore.loadSession(activeSession.id) ?: activeSession).safeAgentMode
+            override fun getLockedDomains(): Set<String> =
+                (chatStore.loadSession(activeSession.id) ?: activeSession).safeLockedDomains
+            override fun getProjectMemory(): com.lx3.mfilm.ai.ProjectMemoryBrief =
+                (chatStore.loadSession(activeSession.id) ?: activeSession).safeMemory
+
+            override suspend fun updateProjectMemory(args: kotlinx.serialization.json.JsonObject): String {
+                fun str(k: String) = (args[k] as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it !is kotlinx.serialization.json.JsonNull }?.content?.trim()
+                fun strList(k: String) = (args[k] as? kotlinx.serialization.json.JsonArray)
+                    ?.mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { p -> p !is kotlinx.serialization.json.JsonNull }?.content?.trim() }
+                    ?.filter { it.isNotEmpty() }?.distinct()
+                chatStore.updateProjectMemory(activeSession.id) { mem ->
+                    mem.copy(
+                        theme = str("theme")?.takeIf { it.isNotEmpty() } ?: mem.theme,
+                        preferredFilms = strList("preferredFilms")?.let { (mem.safePreferredFilms + it).distinct() } ?: mem.safePreferredFilms,
+                        dislikes = strList("dislikes")?.let { (mem.safeDislikes + it).distinct() } ?: mem.safeDislikes,
+                        notes = str("notes")?.takeIf { it.isNotEmpty() } ?: mem.notes,
+                        todoItems = strList("todoItems") ?: mem.safeTodoItems
+                    )
+                }
+                withContext(Dispatchers.Main.immediate) { refreshChatSessions() }
+                return "已更新本项目长期美学记忆档案"
+            }
+
+            override suspend fun applyCompactedSummary(summary: String, compactedUpToSeq: Long, compactedCount: Int) {
+                chatStore.applyCompaction(activeSession.id, summary, compactedUpToSeq, compactedCount)
+                withContext(Dispatchers.Main.immediate) { refreshChatSessions() }
+            }
+
+            override suspend fun startBackgroundScan(): String {
+                val sess = chatStore.loadSession(activeSession.id) ?: activeSession
+                val target = resolveClippedCameraItems(sess)
+                if (target.isEmpty()) return "ERR: 当前项目里还没有照片"
+                val id = jobQueue.enqueue(activeSession.id, "后台测光与人脸扫描", target.size) { onProg ->
+                    val yunetPath = ensureYuNetModelPath()
+                    var scanned = 0
+                    var blurry = 0
+                    var facesTotal = 0
+                    for ((idx, item) in target.withIndex()) {
+                        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                        val m = scanMetricsWithFaces(item, yunetPath)
+                        if (m != null && m.metricsValid) {
+                            scanned++
+                            if (m.isBlurry) blurry++
+                            if (m.faceCount > 0) facesTotal++
+                        }
+                        onProg(idx + 1, target.size, item.baseName.take(16))
+                    }
+                    "已完成 $scanned/${target.size} 张体检 · 人像 $facesTotal 张 · 疑似虚焦 $blurry 张"
+                }
+                val localPaths = target.mapNotNull { it.rawPath ?: it.jpgPath }
+                if (localPaths.isNotEmpty()) {
+                    onScheduleOsBackgroundScan?.invoke(localPaths)
+                }
+                return "已启动后台扫描任务 #$id（共 ${target.size} 张），收起聊天面板也不会中断"
+            }
 
             override fun getProjectSummary(): String {
                 val sess = chatStore.loadSession(activeSession.id) ?: activeSession
@@ -871,7 +1071,7 @@ class MainViewModel @JvmOverloads constructor(application: Application, autoConn
                 return "共扫描 ${target.size} 张照片（只读，严禁删除）：\n" + rows.joinToString("\n")
             }
 
-            override suspend fun applyPhotoAdjustments(args: com.google.gson.JsonObject): Pair<String, Boolean> {
+            override suspend fun applyPhotoAdjustments(args: kotlinx.serialization.json.JsonObject): Pair<String, Boolean> {
                 if (_editorState.value.activePhoto == null) {
                     val first = usbPhotos.value.firstOrNull()
                     if (first != null) {
@@ -894,18 +1094,29 @@ class MainViewModel @JvmOverloads constructor(application: Application, autoConn
                         chatStore.ensureOriginalCommit(activeSession.id, key, origSnap)
                     }
                 }
-                val (patched, notes) = com.lx3.mfilm.ai.DarkroomChatAgent.patchSettingsFromJson(
-                    _editorState.value.settings, args, _filmStocks.value
+                val beforeCur = _editorState.value.settings
+                val (rawPatched, notes) = com.lx3.mfilm.ai.DarkroomChatAgent.patchSettingsFromJson(
+                    beforeCur, args, _filmStocks.value
                 )
+                val locks = (chatStore.loadSession(activeSession.id) ?: activeSession).safeLockedDomains
+                val (patched, blocked) = com.lx3.mfilm.ai.DarkroomToolCore.applyWithLocks(beforeCur, rawPatched, locks)
+                val liveDiff = com.lx3.mfilm.ai.DarkroomVersionUtils.computeDiffChips(beforeCur, patched, _filmStocks.value)
+                val touchedDomains = liveDiff.mapNotNull { com.lx3.mfilm.ai.DarkroomToolCore.domainForKey(it.key)?.id }.toSet()
                 withContext(Dispatchers.Main.immediate) {
                     updateSettings { patched }
+                    _chatState.value = _chatState.value.copy(
+                        lastAiTouchedDomains = touchedDomains,
+                        lastAiTouchedLabel = notes.take(3).joinToString("·").ifBlank { "参数已更新" },
+                        lastAiTouchedMs = System.currentTimeMillis()
+                    )
                 }
                 renderJob?.join()
-                val label = if (notes.isEmpty()) "保持参数不变" else notes.take(6).joinToString(" · ")
+                val baseLabel = if (notes.isEmpty()) "保持参数不变" else notes.take(6).joinToString(" · ")
+                val label = if (blocked.isEmpty()) baseLabel else "$baseLabel（已尊重锁：${blocked.joinToString("、")}）"
                 return label to true
             }
 
-            override suspend fun proposeAbLooks(looks: com.google.gson.JsonArray): Pair<String, List<com.lx3.mfilm.ai.LookProposal>> {
+            override suspend fun proposeAbLooks(looks: kotlinx.serialization.json.JsonArray): Pair<String, List<com.lx3.mfilm.ai.LookProposal>> {
                 if (_editorState.value.activePhoto == null) {
                     val first = usbPhotos.value.firstOrNull()
                     if (first != null) {
@@ -920,10 +1131,10 @@ class MainViewModel @JvmOverloads constructor(application: Application, autoConn
                 val letters = listOf("A", "B", "C")
                 val out = mutableListOf<com.lx3.mfilm.ai.LookProposal>()
                 val base = DevelopSettings()
-                for (i in 0 until minOf(3, looks.size())) {
-                    val obj = runCatching { looks[i].asJsonObject }.getOrNull() ?: continue
-                    val title = obj.get("title")?.takeIf { !it.isJsonNull }?.asString?.trim().orEmpty().ifBlank { "方案 ${letters[i]}" }
-                    val subtitle = obj.get("subtitle")?.takeIf { !it.isJsonNull }?.asString?.trim().orEmpty()
+                for (i in 0 until minOf(3, looks.size)) {
+                    val obj = looks[i] as? kotlinx.serialization.json.JsonObject ?: continue
+                    val title = (obj["title"] as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it !is kotlinx.serialization.json.JsonNull }?.content?.trim().orEmpty().ifBlank { "方案 ${letters[i]}" }
+                    val subtitle = (obj["subtitle"] as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it !is kotlinx.serialization.json.JsonNull }?.content?.trim().orEmpty()
                     val (settings, notes) = com.lx3.mfilm.ai.DarkroomChatAgent.patchSettingsFromJson(base, obj, _filmStocks.value)
                     val snap = renderQuickSnapshotForSettings(settings, "ab_${System.currentTimeMillis()}_$i")
                     out += com.lx3.mfilm.ai.LookProposal(
@@ -937,23 +1148,31 @@ class MainViewModel @JvmOverloads constructor(application: Application, autoConn
                 return "已洗出 ${out.size} 套真引擎试印方案" to out
             }
 
-            override suspend fun proposeBatchPlan(args: com.google.gson.JsonObject): Pair<String, com.lx3.mfilm.ai.BatchPlanProposal?> {
+            override suspend fun proposeBatchPlan(args: kotlinx.serialization.json.JsonObject): Pair<String, com.lx3.mfilm.ai.BatchPlanProposal?> {
                 val sess = chatStore.loadSession(activeSession.id) ?: activeSession
                 val target = resolveClippedCameraItems(sess).take(60)
                 if (target.isEmpty()) return "当前项目里还没有照片" to null
-                val title = args.get("title")?.takeIf { !it.isJsonNull }?.asString?.trim().orEmpty().ifBlank { "整组智能分类修" }
-                val summary = args.get("summary")?.takeIf { !it.isJsonNull }?.asString?.trim().orEmpty().ifBlank { "已按场景测光分桶，请勾选确认后应用" }
-                val balanceGroup = args.get("balanceGroup")?.takeIf { !it.isJsonNull }?.asBoolean ?: false
-                val rating = args.get("rating")?.takeIf { !it.isJsonNull }?.asInt
-                val generateCollage = args.get("generateCollage")?.takeIf { !it.isJsonNull }?.asBoolean ?: false
-                val burgundyCollage = args.get("burgundyCollage")?.takeIf { !it.isJsonNull }?.asBoolean ?: true
-                val bucketsArr = args.getAsJsonArray("buckets") ?: com.google.gson.JsonArray()
+                fun jStr(o: kotlinx.serialization.json.JsonObject, k: String) =
+                    (o[k] as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it !is kotlinx.serialization.json.JsonNull }?.content?.trim()?.takeIf { it.isNotEmpty() }
+                fun jBool(o: kotlinx.serialization.json.JsonObject, k: String) =
+                    (o[k] as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it !is kotlinx.serialization.json.JsonNull }?.content?.toBooleanStrictOrNull()
+                fun jInt(o: kotlinx.serialization.json.JsonObject, k: String) =
+                    (o[k] as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it !is kotlinx.serialization.json.JsonNull }?.content?.toIntOrNull()
+
+                val title = jStr(args, "title") ?: "整组智能分类修"
+                val summary = jStr(args, "summary") ?: "已按场景测光分桶，请勾选确认后应用"
+                val balanceGroup = jBool(args, "balanceGroup") ?: false
+                val rating = jInt(args, "rating")
+                val generateCollage = jBool(args, "generateCollage") ?: false
+                val burgundyCollage = jBool(args, "burgundyCollage") ?: true
+                val bucketsArr = (args["buckets"] as? kotlinx.serialization.json.JsonArray) ?: kotlinx.serialization.json.JsonArray(emptyList())
 
                 val entriesSnap = _catalogEntries.value
                 val planItems = LinkedHashMap<String, com.lx3.mfilm.ai.BatchProposalItem>()
 
-                val needsFaceScan = (0 until bucketsArr.size()).any { bi ->
-                    val r = runCatching { bucketsArr[bi].asJsonObject.get("matchRule")?.asString?.uppercase() }.getOrNull()
+                val needsFaceScan = bucketsArr.any { elem ->
+                    val bObj = elem as? kotlinx.serialization.json.JsonObject
+                    val r = bObj?.let { jStr(it, "matchRule")?.uppercase() }
                     r == "PORTRAIT" || r == "LANDSCAPE"
                 }
                 if (needsFaceScan) {
@@ -969,12 +1188,13 @@ class MainViewModel @JvmOverloads constructor(application: Application, autoConn
                     }
                 }
 
-                for (bi in 0 until bucketsArr.size()) {
-                    val bObj = runCatching { bucketsArr[bi].asJsonObject }.getOrNull() ?: continue
-                    val bName = bObj.get("name")?.takeIf { !it.isJsonNull }?.asString?.trim().orEmpty().ifBlank { "分组${bi + 1}" }
-                    val rule = bObj.get("matchRule")?.takeIf { !it.isJsonNull }?.asString?.uppercase().orEmpty()
-                    val explicitNames = bObj.get("photoNames")?.takeIf { it.isJsonArray }?.asJsonArray
-                        ?.mapNotNull { runCatching { it.asString.lowercase() }.getOrNull() }?.toSet().orEmpty()
+                for (bi in bucketsArr.indices) {
+                    val bObj = bucketsArr[bi] as? kotlinx.serialization.json.JsonObject ?: continue
+                    val bName = jStr(bObj, "name") ?: "分组${bi + 1}"
+                    val rule = jStr(bObj, "matchRule")?.uppercase().orEmpty()
+                    val explicitNames = (bObj["photoNames"] as? kotlinx.serialization.json.JsonArray)
+                        ?.mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { p -> p !is kotlinx.serialization.json.JsonNull }?.content?.lowercase() }
+                        ?.toSet().orEmpty()
 
                     for (item in target) {
                         val k = photoCatalogKey(item)
@@ -1074,7 +1294,7 @@ class MainViewModel @JvmOverloads constructor(application: Application, autoConn
                 return if (err == null) "已保存配方「$name」" else "ERR: $err"
             }
 
-            override suspend fun runProjectBatchAction(action: String, rating: Int?, burgundyCollage: Boolean, styleArgs: com.google.gson.JsonObject): String {
+            override suspend fun runProjectBatchAction(action: String, rating: Int?, burgundyCollage: Boolean, styleArgs: kotlinx.serialization.json.JsonObject): String {
                 val sess = chatStore.loadSession(activeSession.id) ?: activeSession
                 val target = resolveClippedCameraItems(sess)
                 if (target.isEmpty()) return "ERR: 当前项目里还没有加载照片"
@@ -1189,14 +1409,22 @@ class MainViewModel @JvmOverloads constructor(application: Application, autoConn
         }
 
         chatJob?.cancel()
+        val curDeepThinking = (chatStore.loadSession(activeSession.id) ?: activeSession).deepThinking
         chatJob = workScope.launch {
             val res = com.lx3.mfilm.ai.DarkroomChatAgent.runAgentTurn(
                 config = _aiConfig.value,
                 history = historyBefore,
                 userPrompt = trimmed,
                 host = host,
+                deepThinking = curDeepThinking,
                 onStatus = { st ->
                     _chatState.value = _chatState.value.copy(statusText = st)
+                },
+                onStreamText = { txt ->
+                    _chatState.value = _chatState.value.copy(streamingText = txt)
+                },
+                onStreamReasoning = { rc ->
+                    _chatState.value = _chatState.value.copy(streamingReasoning = rc)
                 }
             )
             val assistantMsg = res.fold(
@@ -1224,7 +1452,8 @@ class MainViewModel @JvmOverloads constructor(application: Application, autoConn
                                 label = label,
                                 settings = turn.finalSettings,
                                 diffChips = diffChips,
-                                snapshotPath = snapPath
+                                snapshotPath = snapPath,
+                                author = "AI"
                             )
                             createdCommitId = node?.id
                         }
@@ -1244,7 +1473,10 @@ class MainViewModel @JvmOverloads constructor(application: Application, autoConn
                         lookProposals = turn.lookProposals,
                         batchProposal = turn.batchProposal,
                         exportProposal = turn.exportProposal,
-                        portraitControlsOpen = turn.portraitControlsOpen
+                        portraitControlsOpen = turn.portraitControlsOpen,
+                        widgets = turn.widgets,
+                        reasoningText = turn.reasoningText,
+                        mode = turn.mode
                     )
                 },
                 onFailure = { err ->
@@ -1259,7 +1491,9 @@ class MainViewModel @JvmOverloads constructor(application: Application, autoConn
                 sessions = chatStore.listSessions(),
                 activeSessionId = activeSession.id,
                 isSending = false,
-                statusText = null
+                statusText = null,
+                streamingText = null,
+                streamingReasoning = null
             )
         }
     }

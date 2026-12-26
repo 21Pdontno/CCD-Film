@@ -1,4 +1,4 @@
-import com.google.gson.JsonObject
+import kotlinx.serialization.json.JsonObject
 import com.lx3.mfilm.ai.AiConfig
 import com.lx3.mfilm.ai.DarkroomChatAgent
 import com.lx3.mfilm.ai.DarkroomChatMessage

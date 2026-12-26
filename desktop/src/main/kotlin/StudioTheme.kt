@@ -156,19 +156,50 @@ fun StudioSliderRow(
     onChange: (Float) -> Unit
 ) {
     val isDirty = kotlin.math.abs(value - defaultValue) > 0.004f
-    Column(Modifier.fillMaxWidth()) {
+    val glowDomains = com.lx3.mfilm.ui.screens.LocalAiGlowDomains.current
+    val isAiGlowing = com.lx3.mfilm.ai.DarkroomToolCore.domainForSliderLabel(label)?.id?.let { it in glowDomains } == true
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .then(
+                if (isAiGlowing) Modifier
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(Color(0x1E52C48A))
+                    .border(0.6.dp, Color(0x8852C48A), RoundedCornerShape(5.dp))
+                    .padding(horizontal = 4.dp, vertical = 2.dp)
+                else Modifier
+            )
+    ) {
         Row(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text(
-                label,
-                color = if (isDirty) StudioColors.TextPrimary else StudioColors.TextSecondary,
-                fontSize = 11.5.sp,
-                fontWeight = if (isDirty) FontWeight.Medium else FontWeight.Normal,
-                modifier = Modifier.clickable { onChange(defaultValue) }
-            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    label,
+                    color = when {
+                        isAiGlowing -> Color(0xFF52C48A)
+                        isDirty -> StudioColors.TextPrimary
+                        else -> StudioColors.TextSecondary
+                    },
+                    fontSize = 11.5.sp,
+                    fontWeight = if (isDirty || isAiGlowing) FontWeight.Medium else FontWeight.Normal,
+                    modifier = Modifier.clickable { onChange(defaultValue) }
+                )
+                if (isAiGlowing) {
+                    Text(
+                        "AI",
+                        color = Color.Black,
+                        fontSize = 7.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(Color(0xFF52C48A))
+                            .padding(horizontal = 3.dp, vertical = 0.5.dp)
+                    )
+                }
+            }
             Text(
                 formatValue(value),
                 color = if (isDirty) StudioColors.Accent else StudioColors.TextMuted,

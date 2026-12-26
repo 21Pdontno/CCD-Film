@@ -31,9 +31,15 @@ import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import com.lx3.mfilm.ui.theme.DarkroomTheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -96,7 +102,20 @@ fun DarkroomApp(
     val preferences by viewModel.preferences.collectAsState()
     var showAiOptimizeSheet by remember { mutableStateOf(false) }
     var showEditorChatSheet by remember { mutableStateOf(false) }
+    var editorChatDockState by remember { mutableStateOf(com.lx3.mfilm.ui.screens.EditorAiDockState.HALF) }
     var showAiCommandSheet by remember { mutableStateOf(false) }
+    val splitOriginalPreview by androidx.compose.runtime.produceState<Bitmap?>(initialValue = null, editorState.activePhoto?.id) {
+        value = if (editorState.activePhoto == null) null else viewModel.renderOriginalMiniForSplit()
+    }
+    var aiPulseActive by remember(chatState.lastAiTouchedMs) {
+        mutableStateOf(chatState.lastAiTouchedLabel != null && (System.currentTimeMillis() - chatState.lastAiTouchedMs < 3500L))
+    }
+    LaunchedEffect(chatState.lastAiTouchedMs) {
+        if (aiPulseActive) {
+            delay(3500L)
+            aiPulseActive = false
+        }
+    }
     val cacheSizeBytes by viewModel.cacheSizeBytes.collectAsState()
     val showBatchExportSheet by viewModel.showBatchExportSheet.collectAsState()
     val batchSamplePhoto by viewModel.batchSamplePhoto.collectAsState()
@@ -136,14 +155,24 @@ fun DarkroomApp(
         }
     }
 
-    // Auto-clear toast after 3.2 seconds (longer when "查看" action is present)
-    LaunchedEffect(editorState.statusToast) {
-        if (editorState.statusToast != null) {
-            delay(if (lastExportedUri != null) 3400 else 2500)
-            viewModel.clearToast()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    // Official Material 3 SnackbarHost driving status feedback + optional 1-Tap "查看" Gallery shortcut
+    LaunchedEffect(editorState.statusToast, lastExportedUri) {
+        val toast = editorState.statusToast ?: return@LaunchedEffect
+        val uriSnapshot = lastExportedUri
+        val result = snackbarHostState.showSnackbar(
+            message = toast,
+            actionLabel = if (uriSnapshot != null) "查看" else null,
+            duration = if (uriSnapshot != null) SnackbarDuration.Long else SnackbarDuration.Short
+        )
+        if (result == SnackbarResult.ActionPerformed && uriSnapshot != null) {
+            runCatching { context.showPhoto(uriSnapshot) }
         }
+        viewModel.clearToast()
     }
 
+    DarkroomTheme {
     Box(modifier = Modifier.fillMaxSize().background(DarkroomColors.BgGround)) {
         if (isEditorOpen) {
             val activeEntry = editorState.activePhoto?.let { catalogEntries[com.lx3.mfilm.settings.photoCatalogKey(it)] }
@@ -197,7 +226,11 @@ fun DarkroomApp(
                 onOpenAiChat = {
                     viewModel.syncChatProjectForCurrentSource()
                     showEditorChatSheet = true
+                    editorChatDockState = com.lx3.mfilm.ui.screens.EditorAiDockState.HALF
                 },
+                aiPulseLabel = if (chatState.isSending) (chatState.statusText ?: "AI 协作中…") else if (aiPulseActive) "AI 刚调 · ${chatState.lastAiTouchedLabel}" else null,
+                aiIsWorking = chatState.isSending,
+                aiActiveDomains = if (aiPulseActive) chatState.lastAiTouchedDomains else emptySet(),
                 onApplyCameraRescue = viewModel::applyCameraRescueProfile,
                 onExportExposureStrip = viewModel::exportExposureTestStrip,
                 onExportFilmStrip = viewModel::exportFilmTestStrip,
@@ -298,6 +331,8 @@ fun DarkroomApp(
                                 aiConfig = aiConfig,
                                 activePhotoName = editorState.activePhoto?.baseName,
                                 activePhotoPreview = editorState.previewBitmap,
+                                originalPreview = splitOriginalPreview,
+                                filmStocks = filmStocks,
                                 activeSettings = editorState.settings,
                                 activeFace = editorState.face,
                                 isComparingOriginal = editorState.isComparingOriginal,
@@ -316,6 +351,7 @@ fun DarkroomApp(
                                 onRevertLastCommit = viewModel::revertAiLastCommit,
                                 onTweakParam = viewModel::tweakAiParam,
                                 onStripParam = viewModel::stripAiParam,
+                                onUpdateSettings = viewModel::updateSettings,
                                 onPreviewLook = viewModel::previewAiLookProposal,
                                 onAdoptLook = viewModel::adoptAiLookProposal,
                                 onToggleFaceRetouch = viewModel::toggleAiFaceRetouch,
@@ -329,6 +365,12 @@ fun DarkroomApp(
                                 onToggleClipPhoto = viewModel::toggleAiClipPhoto,
                                 onClipAllPhotos = viewModel::clipAllVisiblePhotos,
                                 onToggleStyleRefPhoto = viewModel::toggleAiStyleRefPhoto,
+                                onSetAgentMode = viewModel::setChatAgentMode,
+                                onToggleDeepThinking = viewModel::toggleChatDeepThinking,
+                                onToggleLockDomain = viewModel::toggleChatLockDomain,
+                                onSaveProjectMemory = viewModel::saveChatProjectMemory,
+                                onToggleManualWidget = viewModel::toggleManualWidget,
+                                onCancelJob = viewModel::cancelBackgroundJob,
                                 onPickPhoto = onPickLocalPhoto,
                                 onOpenActivePhotoEditor = {
                                     viewModel.selectTab(MainTab.CAMERA)
@@ -392,16 +434,23 @@ fun DarkroomApp(
                 activePhotoName = editorState.activePhoto?.baseName,
                 activeFace = editorState.face,
                 activeSettings = editorState.settings,
+                activePreview = editorState.previewBitmap,
+                originalPreview = splitOriginalPreview,
+                filmStocks = filmStocks,
                 projectPhotos = photos,
                 thumbnails = thumbnails,
+                dockState = editorChatDockState,
+                onSetDockState = { editorChatDockState = it },
                 onRequestThumb = { viewModel.requestThumbnail(it) },
                 onSendMessage = viewModel::sendChatMessage,
                 onStopGenerating = viewModel::stopChatGeneration,
                 onRestoreSettings = viewModel::restoreChatSettingsSnapshot,
                 onCheckoutCommit = viewModel::checkoutAiCommit,
                 onRevertLastCommit = viewModel::revertAiLastCommit,
+                onRevertLastAiCommit = viewModel::revertLastAiOnlyCommit,
                 onTweakParam = viewModel::tweakAiParam,
                 onStripParam = viewModel::stripAiParam,
+                onUpdateSettings = viewModel::updateSettings,
                 onPreviewLook = viewModel::previewAiLookProposal,
                 onAdoptLook = viewModel::adoptAiLookProposal,
                 onToggleFaceRetouch = viewModel::toggleAiFaceRetouch,
@@ -413,9 +462,16 @@ fun DarkroomApp(
                 onToggleClipPhoto = viewModel::toggleAiClipPhoto,
                 onClipAllPhotos = viewModel::clipAllVisiblePhotos,
                 onToggleStyleRefPhoto = viewModel::toggleAiStyleRefPhoto,
+                onSetAgentMode = viewModel::setChatAgentMode,
+                onToggleDeepThinking = viewModel::toggleChatDeepThinking,
+                onToggleLockDomain = viewModel::toggleChatLockDomain,
+                onSaveProjectMemory = viewModel::saveChatProjectMemory,
+                onToggleManualWidget = viewModel::toggleManualWidget,
+                onCancelJob = viewModel::cancelBackgroundJob,
                 onUpdateAiConfig = viewModel::updateAiConfig,
                 onTestAiConnection = viewModel::testAiConnection,
-                onDismiss = { showEditorChatSheet = false }
+                onDismiss = { showEditorChatSheet = false },
+                modifier = Modifier.align(Alignment.BottomCenter)
             )
         }
 
@@ -480,53 +536,28 @@ fun DarkroomApp(
             )
         }
 
-        // Subtle Floating Toast Banner with optional 1-Tap "查看" Gallery shortcut
-        editorState.statusToast?.let { toast ->
-            Surface(
-                shape = RoundedCornerShape(22.dp),
-                color = Color(0xEC1C1B19),
-                border = BorderStroke(1.dp, DarkroomColors.BorderHairline),
-                shadowElevation = 8.dp,
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .statusBarsPadding()
-                    .padding(top = 56.dp, start = 24.dp, end = 24.dp)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = toast,
-                        color = DarkroomColors.TextPrimary,
-                        fontSize = 12.sp
-                    )
-                    if (lastExportedUri != null) {
-                        Spacer(Modifier.width(12.dp))
-                        Text(
-                            text = "查看",
-                            color = DarkroomColors.AmberAccent,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.clickable {
-                                val uri = lastExportedUri
-                                if (uri != null) {
-                                    runCatching {
-                                        context.showPhoto(uri)
-                                    }
-                                }
-                                viewModel.clearToast()
-                            }
-                        )
-                    }
-                }
-            }
+        // Material 3 SnackbarHost with Darkroom styling
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(top = 52.dp, start = 20.dp, end = 20.dp)
+        ) { data ->
+            Snackbar(
+                snackbarData = data,
+                containerColor = Color(0xEC1C1B19),
+                contentColor = DarkroomColors.TextPrimary,
+                actionColor = DarkroomColors.AmberAccent,
+                shape = RoundedCornerShape(22.dp)
+            )
         }
 
         // Refined Optical Aperture Launch Splash Overlay
         if (showSplash) {
             DarkroomSplashOverlay(onFinished = { showSplash = false })
         }
+    }
     }
 }
 

@@ -389,91 +389,91 @@ inline void applyPrintPaper(uint8_t rgb[3], int paper) {
 
     switch (paper) {
         case 1: {
-            // Kodak Portra Endura: creamy warm highlights, soft skin midtones, gentle black floor
-            r = r * 1.028f + 0.012f * (1.f - r);
-            g = g * 1.005f + 0.008f * (1.f - g);
-            b = b * 0.962f + 0.010f * (1.f - b);
+            // Kodak Portra Endura: creamy warm highlights, soft skin midtones, gentle ivory base
+            r = 0.015f + r * 1.065f + 0.024f * (1.f - r);
+            g = 0.010f + g * 1.012f + 0.012f * (1.f - g);
+            b = 0.006f + b * 0.905f + 0.014f * (1.f - b);
             break;
         }
         case 2: {
             // Kodak Supra Endura: punchy commercial contrast, vivid clean chroma
-            r = r * 0.80f + sCurve(r) * 0.20f;
-            g = g * 0.80f + sCurve(g) * 0.20f;
-            b = b * 0.80f + sCurve(b) * 0.20f;
+            r = r * 0.58f + sCurve(r) * 0.42f;
+            g = g * 0.58f + sCurve(g) * 0.42f;
+            b = b * 0.58f + sCurve(b) * 0.42f;
             float l = 0.299f * r + 0.587f * g + 0.114f * b;
-            r = l + (r - l) * 1.10f;
-            g = l + (g - l) * 1.10f;
-            b = l + (b - l) * 1.10f;
+            r = l + (r - l) * 1.24f;
+            g = l + (g - l) * 1.24f;
+            b = l + (b - l) * 1.24f;
             break;
         }
         case 3: {
             // Kodak Endura Metallic: crisp metallic highlight sheen, deep rich blacks, cool lustre
-            r = r * 0.68f + sCurve(r) * 0.32f;
-            g = g * 0.68f + sCurve(g) * 0.32f;
-            b = b * 0.66f + sCurve(b) * 0.34f;
+            r = r * 0.50f + sCurve(r) * 0.50f;
+            g = g * 0.50f + sCurve(g) * 0.50f;
+            b = b * 0.46f + sCurve(b) * 0.54f;
             float hi = r * g * b;
-            r = r * 0.985f + 0.030f * hi;
-            g = g * 0.995f + 0.032f * hi;
-            b = b * 1.020f + 0.040f * hi;
+            r = r * 0.975f + 0.055f * hi;
+            g = g * 0.992f + 0.062f * hi;
+            b = b * 1.035f + 0.075f * hi;
             break;
         }
         case 4: {
-            // Fuji Crystal Archive: pure crisp whites, cool cyan-green shadow depth
-            r = r * 0.982f;
-            g = g * 1.016f + 0.009f * (1.f - g) * (1.f - g);
-            b = b * 1.026f + 0.014f * (1.f - b) * (1.f - b);
+            // Fuji Crystal Archive: pure crisp whites, distinct cool cyan-green shadow depth
+            r = r * 0.935f - 0.012f * (1.f - r);
+            g = g * 1.032f + 0.032f * (1.f - g) * (1.f - g);
+            b = b * 1.055f + 0.048f * (1.f - b) * (1.f - b);
             break;
         }
         case 5: {
-            // Fuji Deep Matte: velvety low-contrast editorial matte, lifted black floor, gentle highlight roll
-            r = 0.048f + r * 0.885f;
-            g = 0.046f + g * 0.885f;
-            b = 0.050f + b * 0.880f;
+            // Fuji Deep Matte: velvety low-contrast editorial matte, clearly lifted black floor
+            r = 0.088f + r * 0.805f;
+            g = 0.084f + g * 0.805f;
+            b = 0.092f + b * 0.798f;
             float l = 0.299f * r + 0.587f * g + 0.114f * b;
-            r = l + (r - l) * 0.92f;
-            g = l + (g - l) * 0.92f;
-            b = l + (b - l) * 0.92f;
+            r = l + (r - l) * 0.84f;
+            g = l + (g - l) * 0.84f;
+            b = l + (b - l) * 0.84f;
             break;
         }
         case 6: {
-            // Kodak Vision 2383: classic Hollywood print film, teal shadow split, warm golden highlights
-            r = r * 0.72f + sCurve(r) * 0.28f;
-            g = g * 0.75f + sCurve(g) * 0.25f;
-            b = b * 0.75f + sCurve(b) * 0.25f;
+            // Kodak Vision 2383: bold classic Hollywood print film, teal shadows & warm golden highlights
+            r = r * 0.55f + sCurve(r) * 0.45f;
+            g = g * 0.60f + sCurve(g) * 0.40f;
+            b = b * 0.60f + sCurve(b) * 0.40f;
             float shadow = (1.f - r) * (1.f - g);
             float hi = r * g;
-            r = r + 0.032f * hi - 0.024f * shadow;
-            g = g + 0.010f * shadow;
-            b = b + 0.034f * shadow - 0.024f * hi;
+            r = r + 0.068f * hi - 0.056f * shadow;
+            g = g + 0.022f * shadow;
+            b = b + 0.072f * shadow - 0.052f * hi;
             break;
         }
         case 7: {
             // Kodak Vision 2393: high-contrast theatrical print, deep crushed blacks & dramatic richness
-            r = r * 0.56f + sCurve(r) * 0.44f;
-            g = g * 0.58f + sCurve(g) * 0.42f;
-            b = b * 0.58f + sCurve(b) * 0.42f;
+            r = r * 0.36f + sCurve(r) * 0.64f;
+            g = g * 0.38f + sCurve(g) * 0.62f;
+            b = b * 0.38f + sCurve(b) * 0.62f;
             float shadow = (1.f - r) * (1.f - g);
             float hi = r * g;
-            r = r * 0.99f + 0.036f * hi - 0.022f * shadow;
-            b = b * 0.99f + 0.028f * shadow - 0.026f * hi;
+            r = r * 0.985f + 0.068f * hi - 0.044f * shadow;
+            b = b * 0.985f + 0.056f * shadow - 0.050f * hi;
             break;
         }
         case 8: {
-            // Fuji Eterna 3513DI: Japanese cinema print, soft shoulder roll, subtle cyan shadows & delicate skin
-            r = 0.020f + (r * 0.84f + sCurve(r) * 0.16f) * 0.94f;
-            g = 0.024f + (g * 0.84f + sCurve(g) * 0.16f) * 0.95f;
-            b = 0.028f + (b * 0.84f + sCurve(b) * 0.16f) * 0.93f;
+            // Fuji Eterna 3513DI: Japanese cinema print, soft shoulder roll & expressive cyan shadows
+            r = 0.036f + (r * 0.78f + sCurve(r) * 0.22f) * 0.89f;
+            g = 0.044f + (g * 0.78f + sCurve(g) * 0.22f) * 0.92f;
+            b = 0.052f + (b * 0.78f + sCurve(b) * 0.22f) * 0.89f;
             float shadow = (1.f - r) * (1.f - g);
-            r -= 0.018f * shadow;
-            g += 0.014f * shadow;
-            b += 0.022f * shadow;
+            r -= 0.042f * shadow;
+            g += 0.028f * shadow;
+            b += 0.048f * shadow;
             break;
         }
         case 9: {
-            // Ilford Warmtone FB (Fiber Base): warm ivory paper base & rich sepia-brown silver shadows
-            r = 0.022f + r * 0.965f + 0.028f * r * (1.f - r);
-            g = 0.018f + g * 0.945f + 0.012f * g * (1.f - g);
-            b = 0.012f + b * 0.875f;
+            // Ilford Warmtone FB (Fiber Base): unmistakable ivory paper base & rich warm silver shadows
+            r = 0.040f + r * 0.960f + 0.055f * r * (1.f - r);
+            g = 0.032f + g * 0.920f + 0.020f * g * (1.f - g);
+            b = 0.018f + b * 0.790f;
             break;
         }
         default:
@@ -1101,9 +1101,9 @@ bool FilmEngine::render(const LinearImage& img, const DevelopParams& params, uin
         return false;
     }
 
-    // Chemical Push/Pull processing (-1..+3 stops): pushes exposure, deepens contrast, boosts silver grain
-    const float push = clampFloat(params.pushStops, -1.0f, 3.0f);
-    float totalEv = clampFloat(params.exposureEv, -4.0f, 4.0f) + push * 0.45f;
+    // Chemical Push/Pull processing (-2..+3 stops): pushes exposure, deepens contrast, boosts silver grain
+    const float push = clampFloat(params.pushStops, -2.0f, 3.0f);
+    float totalEv = clampFloat(params.exposureEv, -4.0f, 4.0f) + push * 0.50f;
     if (img.fromRaw) {
         totalEv += spec.slide ? (1.0f + spec.baseEv) : (img.autoEv + spec.baseEv);
     } else {
@@ -1111,39 +1111,70 @@ bool FilmEngine::render(const LinearImage& img, const DevelopParams& params, uin
     }
     const float baseGain = std::exp2(totalEv);
 
-    // Physical linear white-balance warmth + enlarger CMY green/magenta tint
+    // Wide-latitude linear white-balance warmth + enlarger CMY green/magenta tint
     const float warm = clampFloat(params.warmth, -1.0f, 1.0f);
     const float tint = clampFloat(params.tint, -1.0f, 1.0f);
     // Optional B&W physical optical color filter (Yellow / Orange / Red / Green)
     float fR = 1.0f, fG = 1.0f, fB = 1.0f;
     if (spec.mono && params.bwFilter != 0) {
         switch (params.bwFilter) {
-            case 1: fR = 1.18f; fG = 1.12f; fB = 0.55f; break; // Yellow: crisp clouds
-            case 2: fR = 1.32f; fG = 1.02f; fB = 0.36f; break; // Orange: luminous skin, dark sky
-            case 3: fR = 1.50f; fG = 0.80f; fB = 0.22f; break; // Red: dramatic black sky
-            case 4: fR = 0.72f; fG = 1.32f; fB = 0.78f; break; // Green: rich foliage & portrait depth
+            case 1: fR = 1.24f; fG = 1.15f; fB = 0.46f; break; // Yellow: crisp clouds
+            case 2: fR = 1.42f; fG = 1.02f; fB = 0.28f; break; // Orange: luminous skin, dark sky
+            case 3: fR = 1.65f; fG = 0.72f; fB = 0.16f; break; // Red: dramatic black sky
+            case 4: fR = 0.62f; fG = 1.45f; fB = 0.72f; break; // Green: rich foliage & portrait depth
             default: break;
         }
     }
-    const int64_t mulR = static_cast<int64_t>(baseGain * (1.0f + 0.16f * warm + 0.08f * tint) * fR * 4096.f + 0.5f);
-    const int64_t mulG = static_cast<int64_t>(baseGain * (1.0f + 0.02f * warm - 0.12f * tint) * fG * 4096.f + 0.5f);
-    const int64_t mulB = static_cast<int64_t>(baseGain * (1.0f - 0.16f * warm + 0.08f * tint) * fB * 4096.f + 0.5f);
+    const float wbR = std::max(0.15f, 1.0f + 0.48f * warm + 0.26f * tint);
+    const float wbG = std::max(0.15f, 1.0f + 0.03f * warm - 0.34f * tint);
+    const float wbB = std::max(0.15f, 1.0f - 0.46f * warm + 0.26f * tint);
+    const int64_t mulR = static_cast<int64_t>(baseGain * wbR * fR * 4096.f + 0.5f);
+    const int64_t mulG = static_cast<int64_t>(baseGain * wbG * fG * 4096.f + 0.5f);
+    const int64_t mulB = static_cast<int64_t>(baseGain * wbB * fB * 4096.f + 0.5f);
 
-    const float halAmount = spec.halation * clampFloat(params.halationScale, 0.f, 2.5f);
-    const float bloomAmount = 0.35f * clampFloat(params.bloomScale, 0.f, 2.0f);
-    const bool doGlowGrid = (halAmount > 1e-4f) || (bloomAmount > 1e-4f);
-    const float effThr = clampFloat(spec.halThr + params.halationThreshold, 0.45f, 1.40f);
+    const float halScaleClamped = clampFloat(params.halationScale, 0.f, 3.0f);
+    const float halAmount = spec.halation * (halScaleClamped <= 1.f ? halScaleClamped : (1.f + (halScaleClamped - 1.f) * 1.65f));
+    const float bloomScaleClamped = clampFloat(params.bloomScale, 0.f, 3.0f);
+    const float bloomAmount = 0.85f * bloomScaleClamped;
+    const bool doHal = (halAmount > 1e-4f);
+    const bool doBloom = (bloomAmount > 1e-4f);
+    // Lower effective halation knee smoothly so portraits & daylight highlights bloom naturally above 1.0
+    const float effThr = clampFloat(spec.halThr * 0.66f + params.halationThreshold, 0.18f, 1.35f);
     const int halThr = static_cast<int>(effThr * 4096.f);
+    const int bloomThr = static_cast<int>(clampFloat(0.28f + params.halationThreshold * 0.4f, 0.10f, 0.85f) * 4096.f);
 
     const bool isCcd = spec.isCcd;
-    const float ccdSmearAmt = isCcd ? (spec.ccdSmear * clampFloat(params.halationScale, 0.f, 2.5f)) : 0.f;
+    const float ccdSmearAmt = isCcd ? (spec.ccdSmear * halScaleClamped) : 0.f;
     const int GW = std::max(16, std::min(W, 180));
     const int GH = std::max(16, std::min(H, static_cast<int>(std::lround(180.0 * H / std::max(1, W)))));
     std::vector<float> glow;
+    std::vector<float> bloomGlow;
     std::vector<float> colSmear;
 
-    if (doGlowGrid || ccdSmearAmt > 1e-4f) {
-        glow.assign(static_cast<size_t>(GW) * GH, 0.f);
+    auto blurGrid2D = [&](std::vector<float>& grid, int passes) {
+        std::vector<float> tmp(std::max(GW, GH));
+        for (int pass = 0; pass < passes; ++pass) {
+            for (int y = 0; y < GH; ++y) {
+                float* r = grid.data() + static_cast<size_t>(y) * GW;
+                for (int x = 0; x < GW; ++x) {
+                    tmp[x] = 0.25f * (r[x > 0 ? x - 1 : 0] + 2.f * r[x] + r[x < GW - 1 ? x + 1 : GW - 1]);
+                }
+                std::memcpy(r, tmp.data(), sizeof(float) * GW);
+            }
+            for (int x = 0; x < GW; ++x) {
+                for (int y = 0; y < GH; ++y) {
+                    tmp[y] = 0.25f * (grid[static_cast<size_t>(y > 0 ? y - 1 : 0) * GW + x]
+                                      + 2.f * grid[static_cast<size_t>(y) * GW + x]
+                                      + grid[static_cast<size_t>(y < GH - 1 ? y + 1 : GH - 1) * GW + x]);
+                }
+                for (int y = 0; y < GH; ++y) grid[static_cast<size_t>(y) * GW + x] = tmp[y];
+            }
+        }
+    };
+
+    if (doHal || doBloom || ccdSmearAmt > 1e-4f) {
+        if (doHal || ccdSmearAmt > 1e-4f) glow.assign(static_cast<size_t>(GW) * GH, 0.f);
+        if (doBloom) bloomGlow.assign(static_cast<size_t>(GW) * GH, 0.f);
         std::vector<int> counts(static_cast<size_t>(GW) * GH, 0);
         if (ccdSmearAmt > 1e-4f) colSmear.assign(GW, 0.f);
         for (int y = 0; y < H; ++y) {
@@ -1156,16 +1187,22 @@ bool FilmEngine::render(const LinearImage& img, const DevelopParams& params, uin
                 int64_t b = (static_cast<int64_t>(row[x * 3 + 2]) * mulB) >> 12;
                 int64_t l = (871 * r + 2929 * g + 296 * b) >> 12;
                 size_t cell = static_cast<size_t>(gy) * GW + gx;
-                if (l > halThr) {
+                if ((doHal || ccdSmearAmt > 1e-4f) && l > halThr) {
                     float ex = static_cast<float>(l - halThr);
                     glow[cell] += ex;
                     if (ccdSmearAmt > 1e-4f) colSmear[gx] += ex;
                 }
+                if (doBloom && l > bloomThr) {
+                    bloomGlow[cell] += static_cast<float>(l - bloomThr);
+                }
                 counts[cell]++;
             }
         }
-        for (size_t i = 0; i < glow.size(); ++i) {
-            if (counts[i] > 0) glow[i] /= static_cast<float>(counts[i]);
+        for (size_t i = 0; i < counts.size(); ++i) {
+            if (counts[i] > 0) {
+                if (!glow.empty()) glow[i] /= static_cast<float>(counts[i]);
+                if (!bloomGlow.empty()) bloomGlow[i] /= static_cast<float>(counts[i]);
+            }
         }
         if (ccdSmearAmt > 1e-4f) {
             const float denom = static_cast<float>(std::max<int64_t>(1, static_cast<int64_t>(H) * (W / std::max(1, GW))));
@@ -1173,29 +1210,11 @@ bool FilmEngine::render(const LinearImage& img, const DevelopParams& params, uin
                 colSmear[x] = std::min(colSmear[x] / denom, 1600.f) * ccdSmearAmt;
             }
         }
-
-        std::vector<float> tmp(std::max(GW, GH));
-        const int blurPasses = (bloomAmount > 0.1f) ? 3 : 2;
-        for (int pass = 0; pass < blurPasses; ++pass) {
-            for (int y = 0; y < GH; ++y) {
-                float* r = glow.data() + static_cast<size_t>(y) * GW;
-                for (int x = 0; x < GW; ++x) {
-                    tmp[x] = 0.25f * (r[x > 0 ? x - 1 : 0] + 2.f * r[x] + r[x < GW - 1 ? x + 1 : GW - 1]);
-                }
-                std::memcpy(r, tmp.data(), sizeof(float) * GW);
-            }
-            for (int x = 0; x < GW; ++x) {
-                for (int y = 0; y < GH; ++y) {
-                    tmp[y] = 0.25f * (glow[static_cast<size_t>(y > 0 ? y - 1 : 0) * GW + x]
-                                      + 2.f * glow[static_cast<size_t>(y) * GW + x]
-                                      + glow[static_cast<size_t>(y < GH - 1 ? y + 1 : GH - 1) * GW + x]);
-                }
-                for (int y = 0; y < GH; ++y) glow[static_cast<size_t>(y) * GW + x] = tmp[y];
-            }
-        }
+        if (!glow.empty()) blurGrid2D(glow, 3);
+        if (!bloomGlow.empty()) blurGrid2D(bloomGlow, 4);
     }
 
-    const float vigStrength = 0.06f * clampFloat(params.vignetteScale, 0.f, 2.5f);
+    const float vigStrength = 0.28f * clampFloat(params.vignetteScale, 0.f, 3.0f);
     std::vector<int> vigX(W), vigY(H);
     for (int x = 0; x < W; ++x) {
         float t = (W > 1) ? (2.f * x / (W - 1) - 1.f) : 0.f;
@@ -1209,10 +1228,12 @@ bool FilmEngine::render(const LinearImage& img, const DevelopParams& params, uin
     const float halR = halAmount * spec.halTint[0];
     const float halG = halAmount * spec.halTint[1];
     const float halB = halAmount * spec.halTint[2];
-    const float pushGrainBoost = (push > 0.f) ? (1.0f + 0.32f * push) : (1.0f + 0.15f * push);
-    const float grainAmp = spec.grain * 255.f * clampFloat(params.grainScale, 0.f, 2.5f) * pushGrainBoost;
+    const float pushGrainBoost = (push > 0.f) ? (1.0f + 0.36f * push) : (1.0f + 0.12f * push);
+    const float rawGrainScale = clampFloat(params.grainScale, 0.f, 3.0f);
+    const float grainScaleEff = (rawGrainScale <= 1.f) ? rawGrainScale : (1.f + (rawGrainScale - 1.f) * 2.25f);
+    const float grainAmp = spec.grain * 255.f * grainScaleEff * pushGrainBoost * 1.45f;
     const bool doGrain = (grainAmp > 0.05f) && (W >= 240);
-    const float gSize = clampFloat(params.grainSize * ((push > 0.f) ? (1.0f + 0.12f * push) : 1.0f), 0.5f, 2.5f);
+    const float gSize = clampFloat(params.grainSize * ((push > 0.f) ? (1.0f + 0.14f * push) : 1.0f), 0.5f, 3.0f);
     const float pushContrast = (push > 0.f) ? (0.14f * push) : (0.10f * push);
     const float intensity = clampFloat(params.intensity, 0.f, 1.f);
     const bool blendOrig = (intensity < 0.995f);
@@ -1260,14 +1281,14 @@ bool FilmEngine::render(const LinearImage& img, const DevelopParams& params, uin
         }
         if (std::abs(dH) < 1e-4f && std::abs(dS) < 1e-4f && std::abs(dL) < 1e-4f) return;
 
-        // Smooth chroma fade near neutral grays so grays never tint unexpectedly
+        // Wide-latitude HSL: +-55 deg hue, true 0% desaturation at -1.0, strong luminance lift/deepen
         float chromaW = clampFloat(sVal * 4.f, 0.f, 1.f);
-        hDeg += dH * 28.f * chromaW;
+        hDeg += dH * 55.f * chromaW;
         if (!std::isfinite(hDeg)) return;
         hDeg = std::fmod(hDeg, 360.f);
         if (hDeg < 0.f) hDeg += 360.f;
-        sVal = clampFloat(sVal * (1.f + dS * 0.65f), 0.f, 1.f);
-        vVal = clampFloat(vVal + dL * 0.24f * chromaW * (0.25f + 0.75f * (1.f - std::abs(2.f * vVal - 1.f))), 0.f, 1.f);
+        sVal = clampFloat(sVal * (1.f + dS), 0.f, 1.f);
+        vVal = clampFloat(vVal + dL * 0.45f * chromaW * (0.25f + 0.75f * (1.f - std::abs(2.f * vVal - 1.f))), 0.f, 1.f);
 
         float c = vVal * sVal;
         float hp = hDeg / 60.f;
@@ -1383,46 +1404,53 @@ bool FilmEngine::render(const LinearImage& img, const DevelopParams& params, uin
                 int64_t g = (static_cast<int64_t>(srcRow[x * 3 + 1]) * mulG) >> 12;
                 int64_t b = (static_cast<int64_t>(srcRow[x * 3 + 2]) * mulB) >> 12;
 
-                int64_t vig = std::max(512, vy - vigX[x]);
+                int64_t vig = std::max<int64_t>(160, vy - vigX[x]);
                 int vr = static_cast<int>(std::min<int64_t>((r * vig) >> 12, 10000000));
                 int vg = static_cast<int>(std::min<int64_t>((g * vig) >> 12, 10000000));
                 int vb = static_cast<int>(std::min<int64_t>((b * vig) >> 12, 10000000));
 
-                if (doGlowGrid) {
+                if (doHal || doBloom || ccdSmearAmt > 1e-4f) {
                     float gxf = (static_cast<float>(x) + 0.5f) * GW / W - 0.5f;
                     int gx0 = clampInt(static_cast<int>(std::floor(gxf)), 0, GW - 1);
                     int gx1 = std::min(gx0 + 1, GW - 1);
                     float fx = clampFloat(gxf - gx0, 0.f, 1.f);
 
-                    float g00 = glow[static_cast<size_t>(gy0) * GW + gx0];
-                    float g10 = glow[static_cast<size_t>(gy0) * GW + gx1];
-                    float g01 = glow[static_cast<size_t>(gy1) * GW + gx0];
-                    float g11 = glow[static_cast<size_t>(gy1) * GW + gx1];
-                    float rawGlow = (g00 * (1.f - fx) + g10 * fx) * (1.f - fy)
-                                  + (g01 * (1.f - fx) + g11 * fx) * fy;
-
-                    // Optical Bloom (neutral soft scatter across highlights)
-                    if (bloomAmount > 1e-4f) {
-                        int bl = static_cast<int>(rawGlow * bloomAmount);
+                    // Optical Bloom (independent gentle shoulder grid — never dead on daylight photos)
+                    if (doBloom && !bloomGlow.empty()) {
+                        float b00 = bloomGlow[static_cast<size_t>(gy0) * GW + gx0];
+                        float b10 = bloomGlow[static_cast<size_t>(gy0) * GW + gx1];
+                        float b01 = bloomGlow[static_cast<size_t>(gy1) * GW + gx0];
+                        float b11 = bloomGlow[static_cast<size_t>(gy1) * GW + gx1];
+                        float bVal = (b00 * (1.f - fx) + b10 * fx) * (1.f - fy)
+                                   + (b01 * (1.f - fx) + b11 * fx) * fy;
+                        int bl = static_cast<int>(bVal * bloomAmount);
                         vr += bl;
                         vg += bl;
                         vb += bl;
                     }
 
                     // Physical Halation (film red-orange scatter) or CCD Blooming + Vertical Smear
-                    if (halAmount > 1e-4f) {
-                        int own = ((871 * r + 2929 * g + 296 * b) >> 12) - halThr;
-                        float hVal = (own > 0) ? std::max(0.f, rawGlow - static_cast<float>(own)) : rawGlow;
-                        vr += static_cast<int>(hVal * halR);
-                        vg += static_cast<int>(hVal * halG);
-                        vb += static_cast<int>(hVal * halB);
-                    }
-                    if (ccdSmearAmt > 1e-4f) {
-                        float sm = colSmear[gx0] * (1.f - fx) + colSmear[gx1] * fx;
-                        int smi = static_cast<int>(sm);
-                        vr += smi;
-                        vg += smi;
-                        vb += static_cast<int>(sm * 1.12f);
+                    if ((doHal || ccdSmearAmt > 1e-4f) && !glow.empty()) {
+                        float g00 = glow[static_cast<size_t>(gy0) * GW + gx0];
+                        float g10 = glow[static_cast<size_t>(gy0) * GW + gx1];
+                        float g01 = glow[static_cast<size_t>(gy1) * GW + gx0];
+                        float g11 = glow[static_cast<size_t>(gy1) * GW + gx1];
+                        float rawGlow = (g00 * (1.f - fx) + g10 * fx) * (1.f - fy)
+                                      + (g01 * (1.f - fx) + g11 * fx) * fy;
+                        if (doHal) {
+                            int own = ((871 * r + 2929 * g + 296 * b) >> 12) - halThr;
+                            float hVal = (own > 0) ? std::max(0.f, rawGlow - static_cast<float>(own)) : rawGlow;
+                            vr += static_cast<int>(hVal * halR);
+                            vg += static_cast<int>(hVal * halG);
+                            vb += static_cast<int>(hVal * halB);
+                        }
+                        if (ccdSmearAmt > 1e-4f) {
+                            float sm = colSmear[gx0] * (1.f - fx) + colSmear[gx1] * fx;
+                            int smi = static_cast<int>(sm);
+                            vr += smi;
+                            vg += smi;
+                            vb += static_cast<int>(sm * 1.12f);
+                        }
                     }
                 }
 

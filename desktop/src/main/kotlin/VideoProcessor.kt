@@ -12,10 +12,17 @@ import com.lx3.mfilm.platform.Context
 import com.lx3.mfilm.platform.Uri
 import com.lx3.mfilm.platform.home
 import com.lx3.mfilm.platform.outputRoot
-import com.google.gson.JsonParser
+import com.lx3.mfilm.settings.DarkroomJson
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import java.awt.RenderingHints
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
@@ -53,42 +60,60 @@ object VideoProcessor {
         val cmd = listOf(
             resolveTool("ffprobe"),
             "-v", "error",
-            "-show_entries", "stream=codec_type,width,height,avg_frame_rate,duration:format=duration",
+            "-show_entries", "stream=codec_type,width,height,avg_frame_rate,duration:stream_tags=rotate:stream_side_data=rotation:format=duration",
             "-of", "json",
             file.absolutePath
         )
         val p = ProcessBuilder(cmd).redirectErrorStream(true).start()
-        val jsonText = p.inputStream.bufferedReader().readText()
-        if (p.waitFor() != 0) return null
-        val root = JsonParser.parseString(jsonText).asJsonObject
-        val streams = root.getAsJsonArray("streams") ?: return null
+        val buf = StringBuilder()
+        val reader = Thread({
+            runCatching { p.inputStream.bufferedReader(Charsets.UTF_8).use { buf.append(it.readText()) } }
+        }, "ccd-ffprobe-read").apply { isDaemon = true; start() }
+        if (!p.waitFor(15, java.util.concurrent.TimeUnit.SECONDS)) {
+            p.destroyForcibly()
+            return null
+        }
+        reader.join(2000)
+        if (p.exitValue() != 0) return null
+        val root = DarkroomJson.parseToJsonElement(buf.toString()).jsonObject
+        val streams = root["streams"]?.jsonArray ?: return null
         var width = 0
         var height = 0
+        var rotation = 0
         var fps = 24f
         var hasAudio = false
         var streamDurationSec = 0.0
         for (el in streams) {
-            val s = el.asJsonObject
-            when (s.get("codec_type")?.asString) {
+            val s = el as? JsonObject ?: continue
+            val type = (s["codec_type"] as? JsonPrimitive)?.content
+            when (type) {
                 "video" -> {
                     if (width == 0) {
-                        width = s.get("width")?.asInt ?: 0
-                        height = s.get("height")?.asInt ?: 0
-                        val rate = s.get("avg_frame_rate")?.asString ?: "24/1"
+                        width = (s["width"] as? JsonPrimitive)?.intOrNull ?: 0
+                        height = (s["height"] as? JsonPrimitive)?.intOrNull ?: 0
+                        val rate = (s["avg_frame_rate"] as? JsonPrimitive)?.content ?: "24/1"
                         val parts = rate.split("/")
                         val num = parts.getOrNull(0)?.toFloatOrNull() ?: 24f
                         val den = parts.getOrNull(1)?.toFloatOrNull() ?: 1f
                         if (den > 0f && num > 0f) fps = (num / den).coerceIn(5f, 120f)
-                        streamDurationSec = s.get("duration")?.asString?.toDoubleOrNull() ?: 0.0
+                        streamDurationSec = (s["duration"] as? JsonPrimitive)?.content?.toDoubleOrNull() ?: 0.0
+                        val tagRot = (s["tags"] as? JsonObject)?.get("rotate")?.let { (it as? JsonPrimitive)?.content?.toIntOrNull() }
+                        val sideRot = (s["side_data_list"] as? JsonArray)?.firstNotNullOfOrNull { sd ->
+                            ((sd as? JsonObject)?.get("rotation") as? JsonPrimitive)?.content?.toDoubleOrNull()?.roundToInt()
+                        }
+                        rotation = ((tagRot ?: sideRot ?: 0) % 360 + 360) % 360
                     }
                 }
                 "audio" -> hasAudio = true
             }
         }
         if (width <= 0 || height <= 0) return null
-        val fmtDuration = root.getAsJsonObject("format")?.get("duration")?.asString?.toDoubleOrNull() ?: streamDurationSec
+        // Swap logical width/height for 90°/270° rotated mobile portrait videos so rawvideo pipes match auto-rotation!
+        val dispW = if (rotation == 90 || rotation == 270) height else width
+        val dispH = if (rotation == 90 || rotation == 270) width else height
+        val fmtDuration = (root["format"] as? JsonObject)?.get("duration")?.let { (it as? JsonPrimitive)?.content?.toDoubleOrNull() } ?: streamDurationSec
         val durationMs = (fmtDuration * 1000.0).toLong().coerceAtLeast(100L)
-        VideoInfo(file, width, height, durationMs, fps, hasAudio)
+        VideoInfo(file, dispW, dispH, durationMs, fps, hasAudio)
     }.getOrNull()
 
     fun extractPreviewFrame(context: Context, file: File, timeMs: Long, maxDim: Int = 640): Bitmap? = runCatching {
@@ -309,7 +334,8 @@ object VideoProcessor {
                     }
                     val framed = if (useFrame) FrameRenderer.applyFrame(context, graded, settings.frameStyle, frameMeta) else graded
                     val scaled = scaleBitmapExact(framed, encW, encH)
-                    if (coverTargetFrameIdx != null && (frameIdx == coverTargetFrameIdx || (coverBmp == null && frameIdx == 0))) {
+                    if (coverTargetFrameIdx != null && (frameIdx <= coverTargetFrameIdx || coverBmp == null)) {
+                        // Keep latest frame up to target index so shorter-than-expected clips grab the nearest frame instead of frame 0!
                         coverBmp = framed
                     }
                     scaled.pixels.duplicate().apply { position(0); get(outArr) }

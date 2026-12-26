@@ -517,16 +517,19 @@ static jlong prepareLinearImpl(
             const float blacksAmt=std::clamp(sp[10],-1.f,1.f);
             const float fadeAmt=std::clamp(sp[12],0.f,1.f);
             // Highlights also recover linear RAW headroom above 1.0 when pulled negative.
-            const float hiHeadroom=lum>1.f ? (lum-1.f)*std::min(0.f,std::clamp(sp[5],-1.f,1.f))*.45f : 0.f;
-            const float delta=mid*(.22f*std::clamp(sp[0],-1.f,1.f)+.16f*std::clamp(sp[1],-1.f,1.f)*(1.4f-l))
-                +.45f*std::clamp(sp[6],-1.f,1.f)*invL*invL*std::min(1.f,l*8)
-                +.45f*std::clamp(sp[5],-1.f,1.f)*l*l*std::min(1.f,invL*8)+hiHeadroom
-                +.30f*whitesAmt*l*l*(.35f+.65f*std::min(lum,2.f))
-                +.22f*blacksAmt*invL*invL*invL
-                +.09f*fadeAmt*invL*invL
-                +(lum-.5f)*.75f*std::clamp(sp[2],-1.f,1.f);
+            const float hiHeadroom=lum>1.f ? (lum-1.f)*std::min(0.f,std::clamp(sp[5],-1.f,1.f))*.68f : 0.f;
+            const float delta=mid*(.42f*std::clamp(sp[0],-1.f,1.f)+.34f*std::clamp(sp[1],-1.f,1.f)*(1.4f-l))
+                +.68f*std::clamp(sp[6],-1.f,1.f)*invL*invL*std::min(1.f,l*8)
+                +.78f*std::clamp(sp[5],-1.f,1.f)*l*l*std::min(1.f,invL*8)+hiHeadroom
+                +.65f*whitesAmt*l*l*(.35f+.65f*std::min(lum,2.f))
+                +.42f*blacksAmt*invL*invL
+                +.18f*fadeAmt*invL*invL
+                +(lum-.5f)*1.05f*std::clamp(sp[2],-1.f,1.f);
             const float chroma=std::min(1.f,*std::max_element(c,c+3)-*std::min_element(c,c+3));
-            const float sat=std::max(0.f,1+std::clamp(sp[3],-1.f,1.f)+std::clamp(sp[4],-1.f,1.f)*(1-chroma)*(1-chroma)*.8f);
+            const float satIn=std::clamp(sp[3],-1.f,1.f);
+            const float vibIn=std::clamp(sp[4],-1.f,1.f);
+            const float satBase=(satIn>=0.f ? (1.f+satIn*1.45f) : (1.f+satIn));
+            const float sat=std::max(0.f,satBase+vibIn*(1-chroma)*(1-chroma)*1.55f);
             // Spatial ops (chromaNoise, skin smoothing, clarity, sharpness) now execute via OpenCV in OpenCvOps.kt.
             for(int k=0;k<3;++k){
                 out->lin[(size_t(y)*cw+x)*3+k]=uint16_t(std::lround(std::clamp(

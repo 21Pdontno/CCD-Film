@@ -64,26 +64,28 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.runtime.produceState
+import coil3.compose.AsyncImage
 import com.lx3.mfilm.model.FilmFrameStyle
 import com.lx3.mfilm.model.FilmStock
 import com.lx3.mfilm.ui.theme.DarkroomColors
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
 
-object CanisterBitmapCache {
-    private val cache = ConcurrentHashMap<String, ImageBitmap>()
-
-    fun get(context: Context, key: String): ImageBitmap? {
-        cache[key]?.let { return it }
-        return runCatching {
-            context.assets.open("canisters/$key.webp").use { stream ->
-                BitmapFactory.decodeStream(stream)?.displayImage()
-            }
-        }.getOrNull()?.also { bmp ->
-            cache[key] = bmp
+/**
+ * Renders the studio-photographed 35mm film canister WebP asset asynchronously via Coil 3
+ * (eliminates main-thread BitmapFactory decoding & unbounded CanisterBitmapCache).
+ */
+@Composable
+private fun loadCanisterBytes(context: Context, key: String, isCcd: Boolean): ByteArray? {
+    val bytes by produceState<ByteArray?>(initialValue = null, key, isCcd) {
+        value = if (isCcd) null else withContext(Dispatchers.IO) {
+            runCatching { context.assets.open("canisters/$key.webp").use { it.readBytes() } }.getOrNull()
         }
     }
+    return bytes
 }
 
 /**
@@ -126,13 +128,11 @@ fun FilmCanisterPhoto(
     modifier: Modifier = Modifier.size(92.dp)
 ) {
     val context = platformContext()
-    val bmp = remember(stock.key, stock.isCcd) {
-        if (stock.isCcd) null else CanisterBitmapCache.get(context, stock.key)
-    }
+    val canisterBytes = loadCanisterBytes(context, stock.key, stock.isCcd)
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
-        if (bmp != null) {
-            Image(
-                bitmap = bmp,
+        if (!stock.isCcd && canisterBytes != null) {
+            AsyncImage(
+                model = canisterBytes,
                 contentDescription = stock.displayName,
                 contentScale = ContentScale.Fit,
                 modifier = Modifier.matchParentSize()

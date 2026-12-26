@@ -1,22 +1,35 @@
 package com.lx3.mfilm.ai
 
-import com.google.gson.Gson
-import com.google.gson.JsonArray
-import com.google.gson.JsonObject
-import com.google.gson.JsonParser
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
 import com.lx3.mfilm.model.BuiltinFilmStocks
 import com.lx3.mfilm.model.BwColorFilter
 import com.lx3.mfilm.model.DevelopSettings
 import com.lx3.mfilm.model.FilmFrameStyle
 import com.lx3.mfilm.model.FilmStock
-import com.lx3.mfilm.model.PhotoAdjustments
 import com.lx3.mfilm.model.PrintPaperProfile
 import com.lx3.mfilm.platform.Context
+import com.lx3.mfilm.platform.darkroomPrefsDataStore
+import com.lx3.mfilm.platform.isSecretEncrypted
+import com.lx3.mfilm.platform.protectSecret
+import com.lx3.mfilm.platform.readLegacyPrefSnapshot
+import com.lx3.mfilm.platform.unprotectSecret
+import com.lx3.mfilm.settings.DarkroomJson
+import com.lx3.mfilm.settings.DevelopParameterRegistry
 import com.lx3.mfilm.settings.FilmRecipe
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import java.util.Base64
+import java.util.Locale
 
+@Serializable
 data class AiConfig(
     val baseUrl: String = "https://api.deepseek.com",
     val model: String = DarkroomChatAgent.DEFAULT_DEEPSEEK_MODEL,
@@ -25,34 +38,60 @@ data class AiConfig(
     val isConfigured: Boolean get() = apiKey.isNotBlank() && baseUrl.isNotBlank() && model.isNotBlank()
     fun endpoint(): String {
         val clean = baseUrl.trim().trimEnd('/')
-        return if (clean.endsWith("/chat/completions")) clean else "$clean/chat/completions"
+        return if (clean.endsWith("/chat/completions", ignoreCase = true)) clean else "$clean/chat/completions"
     }
 }
 
-class AiConfigStore(context: Context) {
-    private val prefs = context.getSharedPreferences("ai_settings_v1", Context.MODE_PRIVATE)
-    fun load(): AiConfig {
-        val baseUrl = prefs.getString("base_url", "https://api.deepseek.com").orEmpty().ifBlank { "https://api.deepseek.com" }
-        val model = prefs.getString("model", DarkroomChatAgent.DEFAULT_DEEPSEEK_MODEL).orEmpty().ifBlank { DarkroomChatAgent.DEFAULT_DEEPSEEK_MODEL }
-        val storedKey = prefs.getString("api_key", "").orEmpty()
-        val key = com.lx3.mfilm.platform.unprotectSecret(storedKey)
-        // One-time transparent upgrade: encrypt legacy plaintext keys via platform Keystore
-        if (storedKey.isNotEmpty() && !storedKey.startsWith("ENCv1:") && key.isNotEmpty()) {
-            val encrypted = com.lx3.mfilm.platform.protectSecret(key)
-            if (encrypted.startsWith("ENCv1:")) {
-                prefs.edit().putString("api_key", encrypted).apply()
+/**
+ * DataStore-backed AI configuration store.
+ * Android encrypts keys via AndroidKeyStore AES-256-GCM; Desktop encrypts keys via Windows DPAPI.
+ * Transparently upgrades legacy plaintext keys and never silently overwrites keys with "" on crypto failure.
+ */
+class AiConfigStore(private val context: Context) {
+    private val dataStore = darkroomPrefsDataStore(context, "ai_settings_v1")
+
+    private object Keys {
+        val BASE_URL = stringPreferencesKey("base_url")
+        val MODEL = stringPreferencesKey("model")
+        val API_KEY = stringPreferencesKey("api_key")
+        val MIGRATED = booleanPreferencesKey("legacy_migrated_v1")
+    }
+
+    fun load(): AiConfig = runBlocking {
+        var prefs = dataStore.data.first()
+        if (prefs[Keys.MIGRATED] != true) {
+            val legacy = readLegacyPrefSnapshot(context, "ai_settings_v1")
+            dataStore.edit { mut ->
+                (legacy["base_url"] as? String)?.let { mut[Keys.BASE_URL] = it }
+                (legacy["model"] as? String)?.let { mut[Keys.MODEL] = it }
+                (legacy["api_key"] as? String)?.let { mut[Keys.API_KEY] = it }
+                mut[Keys.MIGRATED] = true
+            }
+            prefs = dataStore.data.first()
+        }
+        val baseUrl = prefs[Keys.BASE_URL].orEmpty().ifBlank { "https://api.deepseek.com" }
+        val model = prefs[Keys.MODEL].orEmpty().ifBlank { DarkroomChatAgent.DEFAULT_DEEPSEEK_MODEL }
+        val storedKey = prefs[Keys.API_KEY].orEmpty()
+        val key = unprotectSecret(storedKey)
+        if (storedKey.isNotEmpty() && !isSecretEncrypted(storedKey) && key.isNotEmpty()) {
+            runCatching { protectSecret(key) }.getOrNull()?.takeIf { isSecretEncrypted(it) }?.let { enc ->
+                dataStore.edit { it[Keys.API_KEY] = enc }
             }
         }
-        return AiConfig(baseUrl = baseUrl, model = model, apiKey = key)
+        AiConfig(baseUrl = baseUrl, model = model, apiKey = key)
     }
+
     fun save(config: AiConfig) {
         val trimmedKey = config.apiKey.trim()
-        val storedKey = if (trimmedKey.isEmpty()) "" else com.lx3.mfilm.platform.protectSecret(trimmedKey)
-        prefs.edit()
-            .putString("base_url", config.baseUrl.trim())
-            .putString("model", config.model.trim())
-            .putString("api_key", storedKey)
-            .apply()
+        val storedKey = if (trimmedKey.isEmpty()) "" else protectSecret(trimmedKey)
+        runBlocking {
+            dataStore.edit { mut ->
+                mut[Keys.BASE_URL] = config.baseUrl.trim()
+                mut[Keys.MODEL] = config.model.trim()
+                mut[Keys.API_KEY] = storedKey
+                mut[Keys.MIGRATED] = true
+            }
+        }
     }
 }
 
@@ -68,17 +107,78 @@ data class AiOptimizeResult(
     val plans: List<AiOptimizePlan>
 )
 
+@Serializable
 data class AiBatchPlan(
-    val summary: String,
-    val startHour: Int? = null,             // 0..23 inclusive
-    val endHour: Int? = null,               // 0..23 inclusive
+    val summary: String = "已解析批量处理计划",
+    val startHour: Int? = null,
+    val endHour: Int? = null,
     val markBlurryExcluded: Boolean = false,
     val blurThresholdOverride: Double? = null,
     val recipeQuery: String? = null,
     val filmKey: String? = null,
     val printPaper: PrintPaperProfile? = null,
     val frameStyle: FilmFrameStyle? = null,
-    val setRating: Int? = null,             // 1..4
+    val setRating: Int? = null,
+    val autoFixOverexposed: Boolean = false,
+    val autoFixUnderexposed: Boolean = false,
+    val highlightRecoverDelta: Float = -0.35f,
+    val shadowLiftDelta: Float = 0.35f,
+    val warmthDelta: Float = 0f,
+    val exposureDelta: Float = 0f
+)
+
+@Serializable
+private data class OptimizePlanDto(
+    val title: String = "",
+    val styleTag: String = "",
+    val reason: String = "",
+    val filmKey: String? = null,
+    val printPaper: String? = null,
+    val frameStyle: String? = null,
+    val bwFilter: String? = null,
+    val intensity: Float? = null,
+    val exposureEv: Float? = null,
+    val warmth: Float? = null,
+    val tint: Float? = null,
+    val grainScale: Float? = null,
+    val halationScale: Float? = null,
+    val bloomScale: Float? = null,
+    val highlights: Float? = null,
+    val shadows: Float? = null,
+    val whites: Float? = null,
+    val blacks: Float? = null,
+    val contrast: Float? = null,
+    val brightness: Float? = null,
+    val brilliance: Float? = null,
+    val clarity: Float? = null,
+    val fade: Float? = null,
+    val vibrance: Float? = null,
+    val saturation: Float? = null,
+    val chromaNoise: Float? = null,
+    val sharpness: Float? = null,
+    val ratio: Float? = null,
+    val zoom: Float? = null,
+    val x: Float? = null,
+    val y: Float? = null
+)
+
+@Serializable
+private data class OptimizeResultDto(
+    val critique: String = "",
+    val plans: List<OptimizePlanDto> = emptyList()
+)
+
+@Serializable
+private data class BatchPlanDto(
+    val summary: String = "",
+    val startHour: Int? = null,
+    val endHour: Int? = null,
+    val markBlurryExcluded: Boolean = false,
+    val recipeQuery: String? = null,
+    val filmKey: String? = null,
+    val printPaper: String? = null,
+    val frameStyle: String? = null,
+    val setRating: Int? = null,
     val autoFixOverexposed: Boolean = false,
     val autoFixUnderexposed: Boolean = false,
     val highlightRecoverDelta: Float = -0.35f,
@@ -88,8 +188,8 @@ data class AiBatchPlan(
 )
 
 /**
- * Structured AI Darkroom helper backed by the shared [DarkroomChatAgent] `openai-kotlin` SDK client
- * (zero hand-rolled HTTP/SSE layer; HTTPS enforced for non-loopback endpoints).
+ * Structured AI Darkroom helper backed by `openai-kotlin` SDK + `responseFormat = JsonObject`
+ * + `kotlinx.serialization` (zero Gson, zero hand-rolled JSON extractors).
  */
 object AiDarkroomClient {
 
@@ -108,54 +208,17 @@ object AiDarkroomClient {
             val paperCatalog = PrintPaperProfile.entries.joinToString(", ") { it.name }
             val frameCatalog = FilmFrameStyle.entries.joinToString(", ") { it.name }
             val metricText = if (metrics != null) {
-                "sharpness=${"%.1f".format(metrics.sharpness)}, blurry=${metrics.isBlurry}, " +
-                    "overexposed=${"%.1f%%".format(metrics.overexposedRatio * 100)}, " +
-                    "underexposed=${"%.1f%%".format(metrics.underexposedRatio * 100)}, " +
-                    "avgLuma=${"%.2f".format(metrics.avgLuma)}, warmCast=${"%+.2f".format(metrics.colorCastWarm)}"
+                "sharpness=${"%.1f".format(Locale.US, metrics.sharpness)}, blurry=${metrics.isBlurry}, " +
+                    "overexposed=${"%.1f%%".format(Locale.US, metrics.overexposedRatio * 100)}, " +
+                    "underexposed=${"%.1f%%".format(Locale.US, metrics.underexposedRatio * 100)}, " +
+                    "avgLuma=${"%.2f".format(Locale.US, metrics.avgLuma)}, warmCast=${"%+.2f".format(Locale.US, metrics.colorCastWarm)}"
             } else "N/A"
             val hintLine = if (userHint.isNotBlank()) "\n用户补充偏好：$userHint" else ""
 
             val systemPrompt = """
-你是 CCD-Film 的资深暗房调色总监。请仔细观看这张照片，结合客观图像指标，给出一句简短专业的画面点评，并设计 4 套风格明显不同、可以直接用 CCD-Film 真实参数渲染的重构方案（例如：稳妥救片、情绪胶片、二次构图重构、黑白纪实或日系清透）。
-所有输出必须是严格合法的 JSON（不要 markdown 代码块），结构如下：
-{
-  "critique": "40字以内中文点评，指出亮点和曝光/构图问题",
-  "plans": [
-    {
-      "title": "方案名（4-8字）",
-      "styleTag": "标签（如 稳妥救片 / 二次构图 / 电影感 / 黑白）",
-      "reason": "25字以内说明为什么这样调",
-      "filmKey": "必须从可选胶片列表精确选取",
-      "printPaper": "必须从可选相纸列表精确选取",
-      "frameStyle": "必须从可选边框列表精确选取（多数方案建议 NONE，最多 1-2 套加框）",
-      "exposureEv": 0.0,
-      "warmth": 0.0,
-      "tint": 0.0,
-      "grainScale": 0.8,
-      "halationScale": 0.3,
-      "bloomScale": 0.0,
-      "bwFilter": "NONE",
-      "highlights": 0.0,
-      "shadows": 0.0,
-      "whites": 0.0,
-      "blacks": 0.0,
-      "contrast": 0.0,
-      "brilliance": 0.0,
-      "clarity": 0.0,
-      "fade": 0.0,
-      "vibrance": 0.0,
-      "saturation": 0.0,
-      "chromaNoise": 0.0,
-      "sharpness": 0.0,
-      "ratio": 0.0,
-      "zoom": 1.0,
-      "x": 0.0,
-      "y": 0.0
-    }
-  ]
-}
-参数范围约束：exposureEv[-2.5,2.5], warmth/tint/highlights/shadows/whites/blacks/contrast/brilliance/clarity/vibrance/saturation[-1,1], fade/chromaNoise/sharpness[0,1], grainScale[0,2], halationScale[0,2], bloomScale[0,1], ratio(0=原幅, 1=1:1, 0.8=4:5, 1.5=3:2, 1.777=16:9), zoom[1,2.0], x/y[-0.5,0.5], bwFilter(NONE|YELLOW|ORANGE|RED|GREEN)。
-克制高级，切忌全拉满！
+你是 CCD-Film 的资深暗房调色总监。请仔细观看照片并结合客观指标，返回严格 JSON 对象：
+{"critique":"40字以内中文点评","plans":[{"title":"方案名","styleTag":"标签","reason":"25字以内理由","filmKey":"...","printPaper":"STANDARD","frameStyle":"NONE","exposureEv":0.0,"warmth":0.0,"tint":0.0,"grainScale":0.8,"halationScale":0.3,"bloomScale":0.0,"bwFilter":"NONE","highlights":0.0,"shadows":0.0,"whites":0.0,"blacks":0.0,"contrast":0.0,"brilliance":0.0,"clarity":0.0,"fade":0.0,"vibrance":0.0,"saturation":0.0,"chromaNoise":0.0,"sharpness":0.0,"ratio":0.0,"zoom":1.0,"x":0.0,"y":0.0}]}
+给出 4 套风格明显的方案，克制高级，不要全拉满。
             """.trimIndent()
 
             val userText = """
@@ -165,7 +228,7 @@ object AiDarkroomClient {
 可选 filmKey：$filmCatalog
 可选 printPaper：$paperCatalog
 可选 frameStyle：$frameCatalog
-请返回 JSON。
+请返回 JSON 对象。
             """.trimIndent()
 
             val b64 = Base64.getEncoder().encodeToString(previewJpeg)
@@ -174,7 +237,8 @@ object AiDarkroomClient {
                 systemPrompt = systemPrompt,
                 userText = userText,
                 imageDataUrl = "data:image/jpeg;base64,$b64",
-                temperature = 0.55
+                temperature = 0.55,
+                jsonObjectMode = true
             )
             parseOptimizeResult(raw, currentSettings, filmStocks)
         }
@@ -200,31 +264,9 @@ object AiDarkroomClient {
             val frameCatalog = FilmFrameStyle.entries.joinToString(", ") { it.name }
 
             val systemPrompt = """
-你是 CCD-Film 的批量修图指令翻译器。用户会用很口语化的中文描述一批老相机照片的处理要求（如“早9点到晚10点”、“把糊的删掉”、“换富士经典那卷或配方3”、“过曝压高光、太暗提亮”）。
-请将用户意图翻译成严格合法的 JSON（不要 markdown 代码块）：
-{
-  "summary": "一句人话总结即将执行的操作",
-  "startHour": null,
-  "endHour": null,
-  "markBlurryExcluded": false,
-  "recipeQuery": null,
-  "filmKey": null,
-  "printPaper": null,
-  "frameStyle": null,
-  "setRating": null,
-  "autoFixOverexposed": false,
-  "autoFixUnderexposed": false,
-  "highlightRecoverDelta": -0.35,
-  "shadowLiftDelta": 0.35,
-  "warmthDelta": 0.0,
-  "exposureDelta": 0.0
-}
-说明：
-- 删除模糊/虚焦照片请设 markBlurryExcluded=true（软件只会安全移入「待删」分组，绝不直接销毁原片）。
-- 时间范围如“早上9点到晚上10点”设 startHour=9, endHour=22。
-- 用户提到某个配方名称或序号（如“配方3”），把对应最接近的配方名填入 recipeQuery。
-- 用户提到胶卷风格（如“富士经典负片”），从 filmKey 列表选最匹配的一个。
-- 压高光/过曝修复 -> autoFixOverexposed=true；提亮暗部/过暗修复 -> autoFixUnderexposed=true。
+你是 CCD-Film 的批量修图指令翻译器。请将用户的口语指令翻译为严格 JSON 对象：
+{"summary":"人话总结","startHour":null,"endHour":null,"markBlurryExcluded":false,"recipeQuery":null,"filmKey":null,"printPaper":null,"frameStyle":null,"setRating":null,"autoFixOverexposed":false,"autoFixUnderexposed":false,"highlightRecoverDelta":-0.35,"shadowLiftDelta":0.35,"warmthDelta":0.0,"exposureDelta":0.0}
+说明：删除糊片只设 markBlurryExcluded=true（安全标为待删，绝不删原片）。
             """.trimIndent()
 
             val userText = """
@@ -234,122 +276,102 @@ object AiDarkroomClient {
 可选 filmKey：$filmCatalog
 可选 printPaper：$paperCatalog
 可选 frameStyle：$frameCatalog
-请只返回 JSON。
+请只返回 JSON 对象。
             """.trimIndent()
 
             val raw = DarkroomChatAgent.completeText(
                 config = config,
                 systemPrompt = systemPrompt,
                 userText = userText,
-                temperature = 0.15
+                temperature = 0.15,
+                jsonObjectMode = true
             )
             parseBatchPlan(raw)
         }
     }
 
-    internal fun parseOptimizeResult(raw: String, fallback: DevelopSettings, filmStocks: List<FilmStock> = BuiltinFilmStocks): AiOptimizeResult {
-        val obj = extractJsonObject(raw)
-        val critique = obj.str("critique").ifBlank { "已完成画面分析，为你准备了以下重构方案。" }
-        val plansArr = obj.getAsJsonArray("plans") ?: JsonArray()
-        val parsed = mutableListOf<AiOptimizePlan>()
-        for (el in plansArr) {
-            if (!el.isJsonObject) continue
-            val p = el.asJsonObject
-            val fk = p.str("filmKey")
-            val stockIdx = filmStocks.firstOrNull {
-                it.key.equals(fk, true) || it.displayName.equals(fk, true) || it.shortName.equals(fk, true)
-            }?.index ?: fallback.filmIndex.coerceAtLeast(0)
-            val paper = PrintPaperProfile.entries.firstOrNull { it.name.equals(p.str("printPaper"), true) } ?: PrintPaperProfile.STANDARD
-            val frame = FilmFrameStyle.entries.firstOrNull { it.name.equals(p.str("frameStyle"), true) } ?: FilmFrameStyle.NONE
-            val bw = BwColorFilter.entries.firstOrNull { it.name.equals(p.str("bwFilter"), true) } ?: BwColorFilter.NONE
-            val adj = PhotoAdjustments(
-                brightness = p.flt("brightness", 0f).coerceIn(-1f, 1f),
-                brilliance = p.flt("brilliance", 0f).coerceIn(-1f, 1f),
-                contrast = p.flt("contrast", 0f).coerceIn(-1f, 1f),
-                saturation = p.flt("saturation", 0f).coerceIn(-1f, 1f),
-                vibrance = p.flt("vibrance", 0f).coerceIn(-1f, 1f),
-                highlights = p.flt("highlights", 0f).coerceIn(-1f, 1f),
-                shadows = p.flt("shadows", 0f).coerceIn(-1f, 1f),
-                whites = p.flt("whites", 0f).coerceIn(-1f, 1f),
-                blacks = p.flt("blacks", 0f).coerceIn(-1f, 1f),
-                clarity = p.flt("clarity", 0f).coerceIn(-1f, 1f),
-                fade = p.flt("fade", 0f).coerceIn(0f, 1f),
-                chromaNoise = p.flt("chromaNoise", 0f).coerceIn(0f, 1f),
-                sharpness = p.flt("sharpness", 0f).coerceIn(0f, 1f),
-                ratio = p.flt("ratio", 0f).coerceAtLeast(0f),
-                zoom = p.flt("zoom", 1f).coerceIn(1f, 2.2f),
-                x = p.flt("x", 0f).coerceIn(-0.6f, 0.6f),
-                y = p.flt("y", 0f).coerceIn(-0.6f, 0.6f)
+    internal fun parseOptimizeResult(
+        raw: String,
+        fallback: DevelopSettings,
+        filmStocks: List<FilmStock> = BuiltinFilmStocks
+    ): AiOptimizeResult {
+        val dto = DarkroomJson.decodeFromString<OptimizeResultDto>(stripCodeFence(raw))
+        val parsed = dto.plans.mapIndexed { idx, p ->
+            val patch: JsonObject = buildJsonObject {
+                p.filmKey?.let { put("filmKey", it) }
+                p.printPaper?.let { put("printPaper", it) }
+                p.frameStyle?.let { put("frameStyle", it) }
+                p.bwFilter?.let { put("bwFilter", it) }
+                p.intensity?.let { put("intensity", it) }
+                p.exposureEv?.let { put("exposureEv", it.coerceIn(-2.5f, 2.5f)) }
+                p.warmth?.let { put("warmth", it) }
+                p.tint?.let { put("tint", it) }
+                p.grainScale?.let { put("grainScale", it) }
+                p.halationScale?.let { put("halationScale", it) }
+                p.bloomScale?.let { put("bloomScale", it) }
+                p.highlights?.let { put("highlights", it) }
+                p.shadows?.let { put("shadows", it) }
+                p.whites?.let { put("whites", it) }
+                p.blacks?.let { put("blacks", it) }
+                p.contrast?.let { put("contrast", it) }
+                p.brightness?.let { put("brightness", it) }
+                p.brilliance?.let { put("brilliance", it) }
+                p.clarity?.let { put("clarity", it) }
+                p.fade?.let { put("fade", it) }
+                p.vibrance?.let { put("vibrance", it) }
+                p.saturation?.let { put("saturation", it) }
+                p.chromaNoise?.let { put("chromaNoise", it) }
+                p.sharpness?.let { put("sharpness", it) }
+                p.ratio?.let { put("ratio", it) }
+                p.zoom?.let { put("zoom", it.coerceIn(1f, 2.2f)) }
+                p.x?.let { put("x", it.coerceIn(-0.6f, 0.6f)) }
+                p.y?.let { put("y", it.coerceIn(-0.6f, 0.6f)) }
+            }
+            val base = DevelopSettings(filmIndex = fallback.filmIndex.coerceAtLeast(0))
+            val (s, _) = DevelopParameterRegistry.patchSettingsFromJson(
+                base, patch, filmStocks, allowPortraitWarp = false, maxSmooth = 0.35f, strictEnums = false
             )
-            val s = DevelopSettings(
-                filmIndex = stockIdx,
-                intensity = p.flt("intensity", 1f).coerceIn(0f, 1f),
-                exposureEv = p.flt("exposureEv", 0f).coerceIn(-2.5f, 2.5f),
-                warmth = p.flt("warmth", 0f).coerceIn(-1f, 1f),
-                tint = p.flt("tint", 0f).coerceIn(-1f, 1f),
-                grainScale = p.flt("grainScale", 0.8f).coerceIn(0f, 2.2f),
-                halationScale = p.flt("halationScale", 0.4f).coerceIn(0f, 2.5f),
-                bloomScale = p.flt("bloomScale", 0f).coerceIn(0f, 1.5f),
-                bwFilter = bw,
-                printPaper = paper,
-                frameStyle = frame,
-                adjustments = adj
-            )
-            parsed.add(
-                AiOptimizePlan(
-                    title = p.str("title").ifBlank { "方案 ${parsed.size + 1}" },
-                    styleTag = p.str("styleTag").ifBlank { "推荐" },
-                    reason = p.str("reason").ifBlank { "根据画面光比与色彩优化" },
-                    settings = s
-                )
+            AiOptimizePlan(
+                title = p.title.trim().ifBlank { "方案 ${idx + 1}" },
+                styleTag = p.styleTag.trim().ifBlank { "推荐" },
+                reason = p.reason.trim().ifBlank { "根据画面光比与色彩优化" },
+                settings = s
             )
         }
         require(parsed.isNotEmpty()) { "AI 返回内容中未找到有效方案" }
-        return AiOptimizeResult(critique, parsed.take(5))
+        return AiOptimizeResult(dto.critique.trim().ifBlank { "已完成画面分析，为你准备了以下重构方案。" }, parsed.take(5))
     }
 
     internal fun parseBatchPlan(raw: String): AiBatchPlan {
-        val o = extractJsonObject(raw)
-        val paper = o.strOrNull("printPaper")?.let { name -> PrintPaperProfile.entries.firstOrNull { it.name.equals(name, true) } }
-        val frame = o.strOrNull("frameStyle")?.let { name -> FilmFrameStyle.entries.firstOrNull { it.name.equals(name, true) } }
-        val sh = o.intOrNull("startHour")?.coerceIn(0, 23)
-        val eh = o.intOrNull("endHour")?.coerceIn(0, 23)
+        val o = DarkroomJson.decodeFromString<BatchPlanDto>(stripCodeFence(raw))
+        val paper = o.printPaper?.let { n -> PrintPaperProfile.entries.firstOrNull { it.name.equals(n, true) } }
+        val frame = o.frameStyle?.let { n -> FilmFrameStyle.entries.firstOrNull { it.name.equals(n, true) } }
         return AiBatchPlan(
-            summary = o.str("summary").ifBlank { "已解析批量处理计划" },
-            startHour = sh,
-            endHour = eh,
-            markBlurryExcluded = o.bool("markBlurryExcluded", false),
-            recipeQuery = o.strOrNull("recipeQuery"),
-            filmKey = o.strOrNull("filmKey"),
+            summary = o.summary.trim().ifBlank { "已解析批量处理计划" },
+            startHour = o.startHour?.coerceIn(0, 23),
+            endHour = o.endHour?.coerceIn(0, 23),
+            markBlurryExcluded = o.markBlurryExcluded,
+            recipeQuery = o.recipeQuery?.trim()?.takeIf { it.isNotEmpty() && !it.equals("null", true) },
+            filmKey = o.filmKey?.trim()?.takeIf { it.isNotEmpty() && !it.equals("null", true) },
             printPaper = paper,
             frameStyle = frame,
-            setRating = o.intOrNull("setRating")?.coerceIn(1, 4),
-            autoFixOverexposed = o.bool("autoFixOverexposed", false),
-            autoFixUnderexposed = o.bool("autoFixUnderexposed", false),
-            highlightRecoverDelta = o.flt("highlightRecoverDelta", -0.35f).coerceIn(-0.85f, 0f),
-            shadowLiftDelta = o.flt("shadowLiftDelta", 0.35f).coerceIn(0f, 0.85f),
-            warmthDelta = o.flt("warmthDelta", 0f).coerceIn(-0.5f, 0.5f),
-            exposureDelta = o.flt("exposureDelta", 0f).coerceIn(-1.5f, 1.5f)
+            setRating = o.setRating?.coerceIn(1, 4),
+            autoFixOverexposed = o.autoFixOverexposed,
+            autoFixUnderexposed = o.autoFixUnderexposed,
+            highlightRecoverDelta = (if (o.highlightRecoverDelta.isFinite()) o.highlightRecoverDelta else -0.35f).coerceIn(-0.85f, 0f),
+            shadowLiftDelta = (if (o.shadowLiftDelta.isFinite()) o.shadowLiftDelta else 0.35f).coerceIn(0f, 0.85f),
+            warmthDelta = (if (o.warmthDelta.isFinite()) o.warmthDelta else 0f).coerceIn(-0.5f, 0.5f),
+            exposureDelta = (if (o.exposureDelta.isFinite()) o.exposureDelta else 0f).coerceIn(-1.5f, 1.5f)
         )
     }
 
-    private fun extractJsonObject(raw: String): JsonObject {
+    private fun stripCodeFence(raw: String): String {
         val cleaned = raw.trim()
             .removePrefix("```json").removePrefix("```JSON").removePrefix("```")
             .removeSuffix("```").trim()
         val s = cleaned.indexOf('{')
         val e = cleaned.lastIndexOf('}')
         require(s >= 0 && e > s) { "AI 未返回合法 JSON：${raw.take(120)}" }
-        return JsonParser.parseString(cleaned.substring(s, e + 1)).asJsonObject
+        return cleaned.substring(s, e + 1)
     }
-
-    private fun JsonObject.str(k: String): String =
-        if (has(k) && !get(k).isJsonNull) runCatching { get(k).asString }.getOrDefault("") else ""
-    private fun JsonObject.strOrNull(k: String): String? = str(k).trim().takeIf { it.isNotEmpty() && !it.equals("null", true) }
-    private fun JsonObject.flt(k: String, d: Float): Float =
-        if (has(k) && !get(k).isJsonNull) runCatching { get(k).asFloat }.getOrNull()?.takeIf { it.isFinite() } ?: d else d
-    private fun JsonObject.intOrNull(k: String): Int? =
-        if (has(k) && !get(k).isJsonNull) runCatching { get(k).asInt }.getOrNull() else null
-    private fun JsonObject.bool(k: String, d: Boolean): Boolean =
-        if (has(k) && !get(k).isJsonNull) runCatching { get(k).asBoolean }.getOrDefault(d) else d
 }

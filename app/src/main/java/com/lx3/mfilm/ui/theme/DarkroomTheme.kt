@@ -1,5 +1,8 @@
 package com.lx3.mfilm.ui.theme
 
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
 object DarkroomColors {
@@ -16,4 +19,28 @@ object DarkroomColors {
     val AmberDim = Color(0xFF3A2C14)
     val RedDot = Color(0xFFE0442F)
     val GreenOk = Color(0xFF4CAF78)
+}
+
+private val DarkroomColorScheme = darkColorScheme(
+    primary = DarkroomColors.AmberAccent,
+    onPrimary = Color(0xFF14110B),
+    secondary = DarkroomColors.TextPrimary,
+    onSecondary = DarkroomColors.BgGround,
+    background = DarkroomColors.BgGround,
+    onBackground = DarkroomColors.TextPrimary,
+    surface = DarkroomColors.BgSurface,
+    onSurface = DarkroomColors.TextPrimary,
+    surfaceVariant = DarkroomColors.BgRaised,
+    onSurfaceVariant = DarkroomColors.TextSecondary,
+    outline = DarkroomColors.BorderHairline,
+    error = DarkroomColors.RedDot,
+    onError = Color.White
+)
+
+@Composable
+fun DarkroomTheme(content: @Composable () -> Unit) {
+    MaterialTheme(
+        colorScheme = DarkroomColorScheme,
+        content = content
+    )
 }

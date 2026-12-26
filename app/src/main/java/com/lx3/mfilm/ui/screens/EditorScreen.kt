@@ -172,6 +172,9 @@ fun EditorScreen(
     onToggleExcluded: () -> Unit = {},
     onOpenAiOptimize: () -> Unit = {},
     onOpenAiChat: () -> Unit = {},
+    aiPulseLabel: String? = null,
+    aiIsWorking: Boolean = false,
+    aiActiveDomains: Set<String> = emptySet(),
     onApplyCameraRescue: () -> Unit = {},
     onExportExposureStrip: () -> Unit = {},
     onExportFilmStrip: () -> Unit = {},
@@ -263,6 +266,7 @@ fun EditorScreen(
         label = "swipe_drag_x"
     )
 
+    androidx.compose.runtime.CompositionLocalProvider(LocalAiGlowDomains provides aiActiveDomains) {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -568,6 +572,31 @@ fun EditorScreen(
                     strokeWidth = 2.dp,
                     modifier = Modifier.size(30.dp)
                 )
+            }
+            if (!aiPulseLabel.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color(0xCC101012),
+                    border = BorderStroke(0.8.dp, if (aiIsWorking) Color(0xFFE5392E) else Color(0xFF52C48A)),
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .statusBarsPadding()
+                        .padding(top = 62.dp, start = 14.dp)
+                        .clickable { onOpenAiChat() }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (aiIsWorking) {
+                            CircularProgressIndicator(color = Color(0xFFE5392E), strokeWidth = 1.6.dp, modifier = Modifier.size(11.dp))
+                        } else {
+                            Box(Modifier.size(7.dp).clip(CircleShape).background(Color(0xFF52C48A)))
+                        }
+                        Text(aiPulseLabel, color = Color(0xFFF5F4F0), fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                    }
+                }
             }
             if (state.isComparingOriginal) {
                 Surface(
@@ -1151,6 +1180,7 @@ fun EditorScreen(
             onDismiss = { showRecipeSheet = false }
         )
     }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -1716,7 +1746,7 @@ private fun DarkroomAdjustPanel(
             valueText = String.format("%+.1f 档", settings.pushStops),
             value = settings.pushStops,
             defaultValue = 0f,
-            range = -1f..3f,
+            range = -2f..3f,
             onValueChange = { v -> onUpdateSettings { it.copy(pushStops = v) } }
         )
         CompactSliderRow(
@@ -1724,7 +1754,7 @@ private fun DarkroomAdjustPanel(
             valueText = "${(settings.vignetteScale * 100).roundToInt()}%",
             value = settings.vignetteScale,
             defaultValue = 1.0f,
-            range = 0f..2f,
+            range = 0f..3f,
             onValueChange = { v -> onUpdateSettings { it.copy(vignetteScale = v) } }
         )
         Spacer(Modifier.height(6.dp))
@@ -1839,7 +1869,7 @@ private fun OpticsAndPaperPanel(
             valueText = "${(settings.halationScale * 100).roundToInt()}%",
             value = settings.halationScale,
             defaultValue = 1.0f,
-            range = 0f..2.5f,
+            range = 0f..3.0f,
             onValueChange = { v -> onUpdateSettings { it.copy(halationScale = v) } }
         )
         CompactSliderRow(
@@ -1847,7 +1877,7 @@ private fun OpticsAndPaperPanel(
             valueText = String.format("%+.0f", settings.halationThreshold * 100f),
             value = settings.halationThreshold,
             defaultValue = 0f,
-            range = -0.35f..0.35f,
+            range = -0.60f..0.60f,
             onValueChange = { v -> onUpdateSettings { it.copy(halationThreshold = v) } }
         )
         CompactSliderRow(
@@ -1855,7 +1885,7 @@ private fun OpticsAndPaperPanel(
             valueText = "${(settings.bloomScale * 100).roundToInt()}%",
             value = settings.bloomScale,
             defaultValue = 0f,
-            range = 0f..1.5f,
+            range = 0f..3.0f,
             onValueChange = { v -> onUpdateSettings { it.copy(bloomScale = v) } }
         )
         CompactSliderRow(
@@ -1863,7 +1893,7 @@ private fun OpticsAndPaperPanel(
             valueText = "${(settings.grainScale * 100).roundToInt()}%",
             value = settings.grainScale,
             defaultValue = 1.0f,
-            range = 0f..2.2f,
+            range = 0f..3.0f,
             onValueChange = { v -> onUpdateSettings { it.copy(grainScale = v) } }
         )
         CompactSliderRow(
@@ -1871,7 +1901,7 @@ private fun OpticsAndPaperPanel(
             valueText = String.format("%.1fx", settings.grainSize),
             value = settings.grainSize,
             defaultValue = 1.0f,
-            range = 0.5f..2.0f,
+            range = 0.5f..3.0f,
             onValueChange = { v -> onUpdateSettings { it.copy(grainSize = v) } }
         )
 
@@ -1948,19 +1978,27 @@ private fun CompactSliderRow(
     onValueChange: (Float) -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
+    val glowDomains = LocalAiGlowDomains.current
+    val isAiGlowing = com.lx3.mfilm.ai.DarkroomToolCore.domainForSliderLabel(label)?.id?.let { it in glowDomains } == true
     var wasAtDefault by remember { mutableStateOf(abs(value - defaultValue) < 0.02f) }
     val snapZone = (range.endInclusive - range.start) * 0.022f
 
     Row(
-        modifier = Modifier.fillMaxWidth().height(36.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(36.dp)
+            .then(
+                if (isAiGlowing) Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color(0x1E52C48A))
+                else Modifier
+            )
+            .padding(horizontal = if (isAiGlowing) 4.dp else 0.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
-            text = label,
-            color = if (abs(value - defaultValue) > 0.02f) DarkroomColors.AmberAccent else DarkroomColors.TextSecondary,
-            fontSize = 11.sp,
+        Row(
             modifier = Modifier
-                .width(68.dp)
+                .width(72.dp)
                 .pointerInput(defaultValue) {
                     detectTapGestures(
                         onDoubleTap = {
@@ -1968,8 +2006,31 @@ private fun CompactSliderRow(
                             onValueChange(defaultValue)
                         }
                     )
+                },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Text(
+                text = label,
+                color = when {
+                    isAiGlowing -> Color(0xFF52C48A)
+                    abs(value - defaultValue) > 0.02f -> DarkroomColors.AmberAccent
+                    else -> DarkroomColors.TextSecondary
+                },
+                fontSize = 11.sp,
+                maxLines = 1
+            )
+            if (isAiGlowing) {
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(Color(0xFF52C48A))
+                        .padding(horizontal = 3.dp, vertical = 0.5.dp)
+                ) {
+                    Text("AI", color = Color.Black, fontSize = 7.sp, fontWeight = FontWeight.Bold)
                 }
-        )
+            }
+        }
         Slider(
             value = value.coerceIn(range.start, range.endInclusive),
             onValueChange = { raw ->
@@ -1983,8 +2044,8 @@ private fun CompactSliderRow(
             },
             valueRange = range,
             colors = SliderDefaults.colors(
-                thumbColor = DarkroomColors.AmberAccent,
-                activeTrackColor = DarkroomColors.AmberAccent,
+                thumbColor = if (isAiGlowing) Color(0xFF52C48A) else DarkroomColors.AmberAccent,
+                activeTrackColor = if (isAiGlowing) Color(0xFF52C48A) else DarkroomColors.AmberAccent,
                 inactiveTrackColor = DarkroomColors.BorderHairline
             ),
             modifier = Modifier.weight(1f)

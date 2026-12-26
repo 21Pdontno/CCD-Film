@@ -28,6 +28,7 @@ import com.lx3.mfilm.ai.BatchPlanPreview
 import com.lx3.mfilm.model.CameraPhotoItem
 import com.lx3.mfilm.model.FilmStock
 import com.lx3.mfilm.platform.*
+import com.lx3.mfilm.settings.PhotoCatalogEntry
 import com.lx3.mfilm.settings.PhotoCatalogEntry as SharedCatalogEntry
 import com.lx3.mfilm.ui.MainViewModel
 import kotlinx.coroutines.launch

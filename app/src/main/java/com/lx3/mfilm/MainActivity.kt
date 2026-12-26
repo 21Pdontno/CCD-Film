@@ -95,6 +95,9 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
         )
         handleUsbIntent(intent)
+        viewModel.onScheduleOsBackgroundScan = { paths ->
+            com.lx3.mfilm.ai.DarkroomScanWorker.enqueue(applicationContext, paths)
+        }
 
         setContent {
             DarkroomApp(

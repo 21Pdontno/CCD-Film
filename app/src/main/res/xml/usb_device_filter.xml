@@ -17,5 +17,5 @@
     <usb-device vendor-id="1034" /> <!-- Kodak (0x040A) -->
     <usb-device vendor-id="1256" /> <!-- Samsung (0x04E8) -->
     <usb-device vendor-id="2219" /> <!-- Sigma (0x08AB) -->
-    <usb-device vendor-id="6012" /> <!-- Leica (0x177C) -->
+    <usb-device vendor-id="6808" /> <!-- Leica Camera AG (0x1A98) -->
 </resources>

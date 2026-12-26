@@ -1,0 +1,213 @@
+CREATE TABLE chat_session (
+    id TEXT NOT NULL PRIMARY KEY,
+    project_key TEXT NOT NULL,
+    title TEXT NOT NULL,
+    created_at_ms INTEGER NOT NULL,
+    updated_at_ms INTEGER NOT NULL,
+    head_commit_id TEXT,
+    head_by_photo_json TEXT NOT NULL DEFAULT '{}',
+    next_commit_seq INTEGER NOT NULL DEFAULT 1,
+    clipped_photo_keys_json TEXT NOT NULL DEFAULT '[]',
+    style_ref_photo_key TEXT,
+    manual_tweak_notes_json TEXT NOT NULL DEFAULT '[]',
+    memory_json TEXT NOT NULL DEFAULT '{}',
+    locked_domains_json TEXT NOT NULL DEFAULT '[]',
+    agent_mode TEXT NOT NULL DEFAULT 'ACT',
+    deep_thinking INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX idx_chat_session_project ON chat_session(project_key, updated_at_ms DESC);
+
+CREATE TABLE chat_message (
+    id TEXT NOT NULL PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES chat_session(id) ON DELETE CASCADE,
+    seq INTEGER NOT NULL,
+    role TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    timestamp_ms INTEGER NOT NULL
+);
+
+CREATE INDEX idx_chat_message_session_seq ON chat_message(session_id, seq);
+
+CREATE TABLE darkroom_commit (
+    id TEXT NOT NULL PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES chat_session(id) ON DELETE CASCADE,
+    photo_key TEXT,
+    is_original INTEGER NOT NULL DEFAULT 0,
+    payload_json TEXT NOT NULL,
+    timestamp_ms INTEGER NOT NULL
+);
+
+CREATE INDEX idx_commit_session_ts ON darkroom_commit(session_id, timestamp_ms);
+
+CREATE TABLE photo_catalog (
+    photo_key TEXT NOT NULL PRIMARY KEY,
+    rating INTEGER NOT NULL DEFAULT 0,
+    excluded INTEGER NOT NULL DEFAULT 0,
+    grp TEXT NOT NULL DEFAULT '',
+    note TEXT NOT NULL DEFAULT '',
+    settings_json TEXT,
+    cube TEXT,
+    updated_at_ms INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE photo_metric (
+    photo_key TEXT NOT NULL PRIMARY KEY,
+    file_name TEXT NOT NULL,
+    last_modified_ms INTEGER NOT NULL,
+    payload_json TEXT NOT NULL,
+    scanned_at_ms INTEGER NOT NULL
+);
+
+CREATE TABLE film_recipe (
+    id TEXT NOT NULL PRIMARY KEY,
+    name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+    settings_json TEXT NOT NULL,
+    cube TEXT,
+    film_name TEXT,
+    updated_at_ms INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE background_job (
+    id TEXT NOT NULL PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    status TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    updated_at_ms INTEGER NOT NULL
+);
+
+-- Chat Session queries
+selectAllSessions:
+SELECT * FROM chat_session ORDER BY updated_at_ms DESC;
+
+selectSessionById:
+SELECT * FROM chat_session WHERE id = ?;
+
+selectFirstSessionByProject:
+SELECT * FROM chat_session WHERE project_key = ? ORDER BY updated_at_ms DESC LIMIT 1;
+
+upsertSession {
+    INSERT OR IGNORE INTO chat_session(
+        id, project_key, title, created_at_ms, updated_at_ms,
+        head_commit_id, head_by_photo_json, next_commit_seq,
+        clipped_photo_keys_json, style_ref_photo_key, manual_tweak_notes_json,
+        memory_json, locked_domains_json, agent_mode, deep_thinking
+    ) VALUES (:id, :project_key, :title, :created_at_ms, :updated_at_ms, :head_commit_id, :head_by_photo_json, :next_commit_seq, :clipped_photo_keys_json, :style_ref_photo_key, :manual_tweak_notes_json, :memory_json, :locked_domains_json, :agent_mode, :deep_thinking);
+    UPDATE chat_session SET
+        project_key = :project_key,
+        title = :title,
+        updated_at_ms = :updated_at_ms,
+        head_commit_id = :head_commit_id,
+        head_by_photo_json = :head_by_photo_json,
+        next_commit_seq = :next_commit_seq,
+        clipped_photo_keys_json = :clipped_photo_keys_json,
+        style_ref_photo_key = :style_ref_photo_key,
+        manual_tweak_notes_json = :manual_tweak_notes_json,
+        memory_json = :memory_json,
+        locked_domains_json = :locked_domains_json,
+        agent_mode = :agent_mode,
+        deep_thinking = :deep_thinking
+    WHERE id = :id;
+}
+
+deleteSessionById:
+DELETE FROM chat_session WHERE id = ?;
+
+-- Chat Message queries
+selectMessagesBySession:
+SELECT * FROM chat_message WHERE session_id = ? ORDER BY seq ASC;
+
+maxMessageSeqForSession:
+SELECT COALESCE(MAX(seq), 0) FROM chat_message WHERE session_id = ?;
+
+insertMessage:
+INSERT OR REPLACE INTO chat_message(id, session_id, seq, role, payload_json, timestamp_ms)
+VALUES (?, ?, ?, ?, ?, ?);
+
+deleteMessagesBySession:
+DELETE FROM chat_message WHERE session_id = ?;
+
+deleteOldMessagesKeepingLast:
+DELETE FROM chat_message
+WHERE session_id = ?
+  AND seq NOT IN (
+      SELECT seq FROM chat_message WHERE session_id = ? ORDER BY seq DESC LIMIT ?
+  );
+
+-- Darkroom Commit queries
+selectCommitsBySession:
+SELECT * FROM darkroom_commit WHERE session_id = ? ORDER BY timestamp_ms ASC;
+
+insertCommit:
+INSERT OR REPLACE INTO darkroom_commit(id, session_id, photo_key, is_original, payload_json, timestamp_ms)
+VALUES (?, ?, ?, ?, ?, ?);
+
+deleteCommitsBySession:
+DELETE FROM darkroom_commit WHERE session_id = ?;
+
+deleteOldNonRootCommitsKeepingLast:
+DELETE FROM darkroom_commit
+WHERE session_id = ?
+  AND is_original = 0
+  AND id NOT IN (
+      SELECT id FROM darkroom_commit WHERE session_id = ? AND is_original = 0 ORDER BY timestamp_ms DESC LIMIT ?
+  );
+
+-- Photo Catalog queries
+selectAllCatalog:
+SELECT * FROM photo_catalog;
+
+upsertCatalogEntry:
+INSERT OR REPLACE INTO photo_catalog(photo_key, rating, excluded, grp, note, settings_json, cube, updated_at_ms)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+
+deleteCatalogEntry:
+DELETE FROM photo_catalog WHERE photo_key = ?;
+
+-- Photo Metric queries
+selectAllMetrics:
+SELECT * FROM photo_metric;
+
+selectMetricByKey:
+SELECT * FROM photo_metric WHERE photo_key = ?;
+
+upsertMetric:
+INSERT OR REPLACE INTO photo_metric(photo_key, file_name, last_modified_ms, payload_json, scanned_at_ms)
+VALUES (?, ?, ?, ?, ?);
+
+deleteMetric:
+DELETE FROM photo_metric WHERE photo_key = ?;
+
+-- Film Recipe queries
+selectAllRecipes:
+SELECT * FROM film_recipe ORDER BY name COLLATE NOCASE ASC;
+
+selectRecipeById:
+SELECT * FROM film_recipe WHERE id = ?;
+
+selectRecipeByName:
+SELECT * FROM film_recipe WHERE name = ? COLLATE NOCASE LIMIT 1;
+
+upsertRecipe:
+INSERT OR REPLACE INTO film_recipe(id, name, settings_json, cube, film_name, updated_at_ms)
+VALUES (?, ?, ?, ?, ?, ?);
+
+deleteRecipeById:
+DELETE FROM film_recipe WHERE id = ?;
+
+-- Background Job queries
+selectAllJobs:
+SELECT * FROM background_job ORDER BY updated_at_ms DESC LIMIT 20;
+
+upsertJob:
+INSERT OR REPLACE INTO background_job(id, session_id, status, payload_json, updated_at_ms)
+VALUES (?, ?, ?, ?, ?);
+
+deleteCompletedJobs:
+DELETE FROM background_job WHERE status NOT IN ('QUEUED', 'RUNNING');
+
+deleteOldJobsKeepingLast:
+DELETE FROM background_job
+WHERE id NOT IN (
+    SELECT id FROM background_job ORDER BY updated_at_ms DESC LIMIT ?
+);

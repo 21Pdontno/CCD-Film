@@ -4,8 +4,18 @@ import java.util.zip.ZipOutputStream
 
 plugins {
     kotlin("jvm") version "2.0.21"
+    kotlin("plugin.serialization") version "2.0.21"
     id("org.jetbrains.kotlin.plugin.compose") version "2.0.21"
+    id("app.cash.sqldelight") version "2.0.2"
     application
+}
+sqldelight {
+    databases {
+        create("DarkroomDatabase") {
+            packageName.set("com.lx3.mfilm.db")
+            srcDirs("../app/src/main/sqldelight")
+        }
+    }
 }
 repositories { mavenCentral(); google() }
 dependencies {
@@ -32,9 +42,22 @@ dependencies {
     implementation("org.openpnp:opencv:4.9.0-0")
     // Official ZXing core for standards-compliant QR codes on recipe share cards (Apache-2.0)
     implementation("com.google.zxing:core:3.5.3")
-    // Mature open-source OpenAI/DeepSeek Kotlin SDK (streaming + typed Function Calling) & Compose M3 Markdown
-    implementation("com.aallam.openai:openai-client:4.0.1")
+    // Mature open-source OpenAI/DeepSeek Kotlin SDK (streaming + reasoningContent + typed Function Calling) & Compose M3 Markdown
+    implementation("com.aallam.openai:openai-client:4.1.0")
     implementation("io.ktor:ktor-client-okhttp:3.0.2")
+    implementation("io.ktor:ktor-client-content-negotiation:3.0.2")
+    implementation("io.ktor:ktor-serialization-kotlinx-json:3.0.2")
+    // Official Ktor embedded server (replaces hand-rolled com.sun.net.httpserver.HttpServer in LiveCanvasBridge & LanRelayServer)
+    implementation("io.ktor:ktor-server-cio:3.0.2")
+    implementation("io.ktor:ktor-server-content-negotiation:3.0.2")
+    implementation("io.ktor:ktor-server-rate-limit:3.0.2")
+    // Official SQLDelight SQLite driver (shares exact schema with Android)
+    implementation("app.cash.sqldelight:sqlite-driver:2.0.2")
+    implementation("app.cash.sqldelight:coroutines-extensions:2.0.2")
+    // Official JNA Platform for Windows DPAPI secret encryption (replaces plaintext Desktop API key storage)
+    implementation("net.java.dev.jna:jna-platform:5.19.1")
+    // Official AndroidX Collection LruCache (replaces hand-rolled O(n^2) Desktop LruCache)
+    implementation("androidx.collection:collection:1.4.5")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
     implementation("com.mikepenz:multiplatform-markdown-renderer-m3:0.29.0")
 }
@@ -42,7 +65,7 @@ application { mainClass.set("DesktopKt") }
 val shared = file("../app/src/main/java/com/lx3/mfilm")
 kotlin.sourceSets.main {
     listOf("ui","model","settings","nativebridge","ai").forEach { kotlin.srcDir(shared.resolve(it)) }
-    kotlin.exclude("AndroidLandmarks.kt")
+    kotlin.exclude("AndroidLandmarks.kt", "DarkroomScanWorker.kt")
 }
 sourceSets.main { resources.srcDir("../app/src/main/assets") }
 tasks.register<Sync>("bundle") {
@@ -140,6 +163,34 @@ tasks.register<JavaExec>("v2LiveTest") {
     systemProperty("ccd.home", dist.absolutePath)
     systemProperty("ccd.data", dist.resolve("v2live-data").absolutePath)
     systemProperty("ccd.output", dist.resolve("v2live-output").absolutePath)
+    systemProperty("java.library.path", dist.resolve("native").absolutePath)
+    environment("PATH", dist.resolve("native").absolutePath + ";" + System.getenv("PATH"))
+    jvmArgs("-Dfile.encoding=UTF-8")
+    maxHeapSize = "3g"
+}
+
+tasks.register<JavaExec>("v22LiveTest") {
+    dependsOn(tasks.testClasses)
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("V22LiveTestKt")
+    val dist = layout.buildDirectory.get().asFile
+    systemProperty("ccd.home", dist.absolutePath)
+    systemProperty("ccd.data", dist.resolve("v22live-data").absolutePath)
+    systemProperty("ccd.output", dist.resolve("v22live-output").absolutePath)
+    systemProperty("java.library.path", dist.resolve("native").absolutePath)
+    environment("PATH", dist.resolve("native").absolutePath + ";" + System.getenv("PATH"))
+    jvmArgs("-Dfile.encoding=UTF-8")
+    maxHeapSize = "3g"
+}
+
+tasks.register<JavaExec>("sliderTest") {
+    dependsOn(tasks.testClasses)
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("SliderSensitivityTestKt")
+    val dist = layout.buildDirectory.get().asFile
+    systemProperty("ccd.home", dist.absolutePath)
+    systemProperty("ccd.data", dist.resolve("slider-data").absolutePath)
+    systemProperty("ccd.output", dist.resolve("slider-output").absolutePath)
     systemProperty("java.library.path", dist.resolve("native").absolutePath)
     environment("PATH", dist.resolve("native").absolutePath + ";" + System.getenv("PATH"))
     jvmArgs("-Dfile.encoding=UTF-8")

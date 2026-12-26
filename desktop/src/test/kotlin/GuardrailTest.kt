@@ -1,4 +1,3 @@
-import com.google.gson.JsonParser
 import com.lx3.mfilm.ai.*
 import com.lx3.mfilm.export.FrameRenderer
 import com.lx3.mfilm.model.*
@@ -6,12 +5,18 @@ import com.lx3.mfilm.nativebridge.NativeFilmEngine
 import com.lx3.mfilm.nativebridge.YuNetFaceDetector
 import com.lx3.mfilm.platform.Bitmap
 import com.lx3.mfilm.platform.Context
+import com.lx3.mfilm.platform.isSecretEncrypted
 import com.lx3.mfilm.platform.protectSecret
 import com.lx3.mfilm.platform.unprotectSecret
+import com.lx3.mfilm.settings.DarkroomJson
+import com.lx3.mfilm.settings.DevelopParameterRegistry
 import com.lx3.mfilm.settings.LanRelayClient
 import com.lx3.mfilm.settings.RecipeStore
+import com.lx3.mfilm.settings.optInt
+import com.lx3.mfilm.settings.optStr
 import com.lx3.mfilm.studio.LanRelayReceivedFile
 import com.lx3.mfilm.studio.LanRelayServer
+import kotlinx.serialization.json.jsonObject
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.HttpURLConnection
@@ -27,9 +32,9 @@ fun main() {
     NativeFilmEngine.ensureInitialized(ctx)
 
     // 1. AI portrait warp hard guardrail & finite clamping
-    val warpArgs = JsonParser.parseString(
+    val warpArgs = DarkroomJson.parseToJsonElement(
         """{"slim":0.95,"jawTrim":0.8,"waist":0.9,"smooth":0.99,"filmKey":"nonexistent_film"}"""
-    ).asJsonObject
+    ).jsonObject
     val (patched, notes) = DarkroomChatAgent.patchSettingsFromJson(DevelopSettings(), warpArgs, BuiltinFilmStocks)
     check(patched.adjustments.slim == 0f) { "AI must not set slim" }
     check(patched.adjustments.jawTrim == 0f) { "AI must not set jawTrim" }
@@ -244,5 +249,116 @@ fun main() {
     check(unprotectSecret(protectSecret(dummySecret)) == dummySecret) { "Desktop secret pass-through round-trip failed" }
     println("[PASS 10] YuNet faceCount -> PhotoMetrics (bridge=${bridgeMetrics.faceCount}, fjord=${fjordMetrics.faceCount}) + secret pass-through")
 
-    println("\nALL 10 GUARDRAIL TESTS PASSED!")
+    // 11. DarkroomToolCore dynamic counts, lock enforcement, full HSL diff/strip, ProjectMemory & Discuss/Act persistence
+    check(DarkroomToolCore.ccdCount == 11 && DarkroomToolCore.filmCount == 32) {
+        "Catalog counts drifted: film=${DarkroomToolCore.filmCount}, ccd=${DarkroomToolCore.ccdCount}"
+    }
+    val lockBase = DevelopSettings(filmIndex = 0, exposureEv = 0.2f)
+    val lockCandidate = DevelopSettings(
+        filmIndex = 9,
+        exposureEv = -1.5f,
+        warmth = 0.4f,
+        adjustments = PhotoAdjustments(
+            whites = -0.25f,
+            fade = 0.2f,
+            hsl = HslAdjustments(blue = HslChannel(hue = 0.1f, sat = -0.3f, lum = -0.1f))
+        )
+    )
+    val (lockedOut, blockedLabels) = DarkroomToolCore.applyWithLocks(
+        lockBase, lockCandidate, setOf(DarkroomLockDomain.FILM.id, DarkroomLockDomain.EXPOSURE.id)
+    )
+    check(lockedOut.filmIndex == 0 && lockedOut.exposureEv == 0.2f && lockedOut.warmth == 0.4f) {
+        "Lock enforcement failed: film=${lockedOut.filmIndex}, ev=${lockedOut.exposureEv}, warmth=${lockedOut.warmth}"
+    }
+    check(blockedLabels.contains("胶卷") && blockedLabels.contains("曝光")) { "Blocked labels missing: $blockedLabels" }
+    val richDiff = DarkroomVersionUtils.computeDiffChips(lockBase, lockedOut, BuiltinFilmStocks)
+    check(richDiff.any { it.key == "whites" } && richDiff.any { it.key == "fade" } && richDiff.any { it.key == "hsl_BLUE_sat" }) {
+        "Full diff chip coverage missing keys: ${richDiff.map { it.key }}"
+    }
+    val (tweakedBlue, _) = DarkroomVersionUtils.applyParamTweak(lockedOut, "hsl_BLUE_sat", 0.55f)
+    check(kotlin.math.abs(tweakedBlue.adjustments.safeHsl.blue.sat - 0.55f) < 1e-3f)
+    val (strippedBlue, _) = DarkroomVersionUtils.stripParam(tweakedBlue, "hsl_BLUE_sat")
+    check(kotlin.math.abs(strippedBlue.adjustments.safeHsl.blue.sat) < 1e-3f)
+    val memSess = cs.createSession("mem_test", "MemoryTest")
+    cs.updateProjectMemory(memSess.id) { ProjectMemoryBrief(theme = "京都阴天", dislikes = listOf("不要太黄"), rollingSummary = "测试摘要") }
+    cs.toggleLockedDomain(memSess.id, DarkroomLockDomain.FILM.id)
+    cs.setAgentMode(memSess.id, AgentMode.DISCUSS)
+    cs.setDeepThinking(memSess.id, true)
+    cs.addSingleCommit(memSess.id, "p1", "人手微调", lockBase, emptyList(), null, author = "HUMAN")
+    val memReloaded = cs.loadSession(memSess.id)!!
+    check(memReloaded.safeMemory.theme == "京都阴天" && DarkroomLockDomain.FILM.id in memReloaded.safeLockedDomains &&
+        memReloaded.safeAgentMode == AgentMode.DISCUSS && memReloaded.deepThinking &&
+        memReloaded.safeCommits.last().safeAuthor == "HUMAN") {
+        "Session memory/locks/mode/thinking/author persistence failed"
+    }
+    cs.deleteSession(memSess.id)
+    println("[PASS 11] DarkroomToolCore (32/11), lock enforcement, full HSL diff/strip, memory/Discuss/HUMAN commit persistence")
+
+    // 12. Real OpenCV 32-bin histogram + LiveCanvasBridge loopback auth & cleanup
+    val hist = PhotoAnalyzer.computeHistogram(fjordBmp)
+    check(hist.valid && hist.lumaBins.size == 32 && hist.lumaBins.sum() > 0) { "Real OpenCV histogram failed" }
+    val bridgeVm = com.lx3.mfilm.ui.MainViewModel(ctx, autoConnect = false)
+    val liveBridge = com.lx3.mfilm.studio.LiveCanvasBridge(bridgeVm)
+    val bridgeMetaFile = File(ctx.filesDir, "live_bridge.json")
+    try {
+        liveBridge.start()
+        check(bridgeMetaFile.isFile) { "live_bridge.json must be created on start()" }
+        val meta = DarkroomJson.parseToJsonElement(bridgeMetaFile.readText(Charsets.UTF_8)).jsonObject
+        val port = meta.optInt("port") ?: error("missing port")
+        val token = meta.optStr("token") ?: error("missing token")
+        val unauthConn = (URI.create("http://127.0.0.1:$port/state").toURL().openConnection() as HttpURLConnection)
+        check(unauthConn.responseCode == 401) { "LiveCanvasBridge must reject missing token with 401, got ${unauthConn.responseCode}" }
+        unauthConn.disconnect()
+        val authConn = (URI.create("http://127.0.0.1:$port/state").toURL().openConnection() as HttpURLConnection).apply {
+            setRequestProperty("Authorization", "Bearer $token")
+        }
+        val stateBody = authConn.inputStream.bufferedReader().use { it.readText() }
+        check(authConn.responseCode == 200 && stateBody.contains("catalogSummary")) { "Authenticated /state failed" }
+        authConn.disconnect()
+    } finally {
+        liveBridge.stop()
+        bridgeVm.onCleared()
+    }
+    check(!bridgeMetaFile.exists()) { "live_bridge.json must be removed on stop()" }
+    println("[PASS 12] OpenCV 32-bin histogram + LiveCanvasBridge 401/auth/cleanup")
+
+    // 13. Phase 1+2 regressions: DPAPI encryption, SQLDelight atomic saveOrOverwrite, NaN sanitization & compaction cursor
+    val sampleSecret = "dpapi-roundtrip-check-value-2026"
+    val encSecret = protectSecret(sampleSecret)
+    check(isSecretEncrypted(encSecret) && encSecret != sampleSecret) { "Desktop DPAPI must encrypt secrets" }
+    check(unprotectSecret(encSecret) == sampleSecret) { "Desktop DPAPI roundtrip mismatch" }
+
+    val rStore = RecipeStore(ctx)
+    val rName = "__guardrail_atomic_${System.currentTimeMillis()}"
+    val r1 = rStore.saveOrOverwrite(rName, DevelopSettings(exposureEv = 0.4f), null, "Portra 400")
+    val r2 = rStore.saveOrOverwrite(rName, DevelopSettings(exposureEv = 0.8f), null, "Portra 400")
+    check(r1.id == r2.id && kotlin.math.abs(r2.settings.exposureEv - 0.8f) < 0.01f) { "Atomic saveOrOverwrite must preserve ID" }
+    rStore.delete(r2.id)
+
+    val nanSanitized = DevelopParameterRegistry.sanitize(
+        DevelopSettings(exposureEv = Float.NaN, grainScale = Float.POSITIVE_INFINITY, pushStops = -99f)
+    )
+    check(nanSanitized.exposureEv == 0f && nanSanitized.grainScale == 1f && nanSanitized.pushStops == -2f) {
+        "DevelopParameterRegistry.sanitize failed on NaN/Inf: $nanSanitized"
+    }
+
+    val compStore = DarkroomChatStore(ctx)
+    val compSess = compStore.createSession("comp_test_${System.currentTimeMillis()}", "压缩防死循环测试")
+    try {
+        repeat(85) { i ->
+            compStore.appendMessage(compSess.id, DarkroomChatMessage(role = if (i % 2 == 0) "user" else "assistant", text = "msg $i"))
+        }
+        val loaded85 = compStore.loadSession(compSess.id)!!
+        check(loaded85.safeMessages.size == 80 && loaded85.safeMessages.last().seq >= 85L) { "Expected 80 retained / seq>=85, got size=${loaded85.safeMessages.size}, seq=${loaded85.safeMessages.lastOrNull()?.seq}" }
+        val cutoffSeq = loaded85.safeMessages.dropLast(12).last().seq
+        compStore.applyCompaction(compSess.id, "历史摘要", cutoffSeq, 68)
+        val afterComp = compStore.loadSession(compSess.id)!!
+        val uncompactedAfter = afterComp.safeMessages.dropLast(12).count { it.seq > afterComp.safeMemory.compactedUpToSeq }
+        check(uncompactedAfter == 0) { "Compaction cursor must prevent infinite re-compaction, got $uncompactedAfter" }
+    } finally {
+        compStore.deleteSession(compSess.id)
+    }
+    println("[PASS 13] Desktop DPAPI + SQLDelight atomic upsert + NaN sanitize + compaction cursor")
+
+    println("\nALL 13 GUARDRAIL TESTS PASSED!")
 }

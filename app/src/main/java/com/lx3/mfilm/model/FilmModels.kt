@@ -2,6 +2,7 @@ package com.lx3.mfilm.model
 
 import com.lx3.mfilm.platform.*
 import androidx.compose.ui.graphics.Color
+import kotlinx.serialization.Serializable
 
 enum class MainTab(val label: String) {
     CAMERA("相机"),
@@ -44,6 +45,7 @@ enum class HslBand(val label: String, val swatch: Color) {
     PURPLE("紫", Color(0xFFA06EE0))
 }
 
+@Serializable
 data class HslChannel(
     val hue: Float = 0f,
     val sat: Float = 0f,
@@ -53,6 +55,7 @@ data class HslChannel(
         kotlin.math.abs(hue) < 1e-3f && kotlin.math.abs(sat) < 1e-3f && kotlin.math.abs(lum) < 1e-3f
 }
 
+@Serializable
 data class HslAdjustments(
     val red: HslChannel = HslChannel(),
     val orange: HslChannel = HslChannel(),
@@ -62,12 +65,12 @@ data class HslAdjustments(
     val purple: HslChannel = HslChannel()
 ) {
     fun channel(band: HslBand): HslChannel = when (band) {
-        HslBand.RED -> red ?: HslChannel()
-        HslBand.ORANGE -> orange ?: HslChannel()
-        HslBand.YELLOW -> yellow ?: HslChannel()
-        HslBand.GREEN -> green ?: HslChannel()
-        HslBand.BLUE -> blue ?: HslChannel()
-        HslBand.PURPLE -> purple ?: HslChannel()
+        HslBand.RED -> red
+        HslBand.ORANGE -> orange
+        HslBand.YELLOW -> yellow
+        HslBand.GREEN -> green
+        HslBand.BLUE -> blue
+        HslBand.PURPLE -> purple
     }
 
     fun withChannel(band: HslBand, ch: HslChannel): HslAdjustments = when (band) {
@@ -147,6 +150,7 @@ enum class DiyFrameAspect(val label: String, val ratio: Float) {
     XPAN_65_24("65:24", 65f / 24f)
 }
 
+@Serializable
 data class DiyFrameConfig(
     val backdrop: DiyFrameBackdrop = DiyFrameBackdrop.WARM_PAPER,
     val aspect: DiyFrameAspect = DiyFrameAspect.ORIGINAL,
@@ -287,6 +291,7 @@ val BuiltinFilmStocks: List<FilmStock> = listOf(
     FilmStock(42, "ccd_leica_m9", "LEICA", "Leica M9 (Kodak KAF-18500)", "徕卡 M9", "M9 CCD", "CCD", "全画幅 CCD 机皇 · 德味红蓝与厚重暗部", listOf("#街拍", "#纪实", "#人像"), FilmCategory.CCD, "CCD", Color(0xFFD93838), Color(0xFF1E1D1C), Color(0xFFC92626), isCcd = true),
 )
 
+@Serializable
 data class LiquifyStroke(
     val startX: Float,
     val startY: Float,
@@ -296,6 +301,7 @@ data class LiquifyStroke(
     val strength: Float = 0.60f
 )
 
+@Serializable
 data class PhotoAdjustments(
     val brightness: Float = 0f, val brilliance: Float = 0f,
     val contrast: Float = 0f, val saturation: Float = 0f, val vibrance: Float = 0f,
@@ -312,13 +318,9 @@ data class PhotoAdjustments(
     val skippedFaceIndices: Set<Int> = emptySet(),
     val hsl: HslAdjustments = HslAdjustments()
 ) {
-    /** Gson-safe accessors (legacy saved JSON omits newer fields and deserializes null). */
-    val safeLiquifyStrokes: List<LiquifyStroke>
-        get() = @Suppress("USELESS_ELVIS") (liquifyStrokes ?: emptyList())
-    val safeSkippedFaceIndices: Set<Int>
-        get() = @Suppress("USELESS_ELVIS") (skippedFaceIndices ?: emptySet())
-    val safeHsl: HslAdjustments
-        get() = @Suppress("USELESS_ELVIS") (hsl ?: HslAdjustments())
+    val safeLiquifyStrokes: List<LiquifyStroke> get() = liquifyStrokes
+    val safeSkippedFaceIndices: Set<Int> get() = skippedFaceIndices
+    val safeHsl: HslAdjustments get() = hsl
 }
 
 data class FaceRegion(val x: Float, val y: Float, val eyeSpan: Float,
@@ -331,6 +333,7 @@ data class FaceRegion(val x: Float, val y: Float, val eyeSpan: Float,
         allFaces().filterIndexed { idx, _ -> idx !in skippedIndices }
 }
 
+@Serializable
 data class DevelopSettings(
     val adjustments: PhotoAdjustments = PhotoAdjustments(),
     val filmIndex: Int = 0,
@@ -353,8 +356,7 @@ data class DevelopSettings(
     val lightLeakStyle: LightLeakStyle = LightLeakStyle.NONE,
     val lightLeakStrength: Float = 0.0f
 ) {
-    val safeLightLeakStyle: LightLeakStyle
-        get() = @Suppress("USELESS_ELVIS") (lightLeakStyle ?: LightLeakStyle.NONE)
+    val safeLightLeakStyle: LightLeakStyle get() = lightLeakStyle
 
     val isModified: Boolean
         get() = adjustments != PhotoAdjustments() || intensity != 1.0f ||

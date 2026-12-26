@@ -137,9 +137,14 @@ object CameraRescueProfiles {
      * At ISO 80–160 chroma denoise stays subtle; at ISO 400–1600+ it scrubs digital color blotches
      * and replaces them with organic monochrome halide grain.
      */
-    fun apply(base: DevelopSettings, cameraModel: String, exifSummary: String): Pair<DevelopSettings, CameraRescueProfile> {
+    fun apply(
+        base: DevelopSettings,
+        cameraModel: String,
+        exifSummary: String,
+        isoOverride: Int? = null
+    ): Pair<DevelopSettings, CameraRescueProfile> {
         val p = match(cameraModel)
-        val iso = parseIso(exifSummary)
+        val iso = (isoOverride ?: parseIso(exifSummary)).coerceIn(50, 25600)
         val isoFactor = when {
             iso <= 160 -> 0.45f
             iso <= 250 -> 0.85f
@@ -151,7 +156,7 @@ object CameraRescueProfiles {
         val next = base.copy(
             warmth = (base.warmth + p.warmthTrim).coerceIn(-1f, 1f),
             tint = (base.tint + p.tintTrim).coerceIn(-1f, 1f),
-            grainScale = (base.grainScale + p.grainBoost * isoFactor).coerceIn(0f, 2.2f),
+            grainScale = (base.grainScale + p.grainBoost * isoFactor).coerceIn(0f, 3.0f),
             bloomScale = maxOf(base.bloomScale, p.bloomBoost),
             adjustments = a.copy(
                 highlights = (a.highlights + p.highlightTrim).coerceIn(-1f, 1f),

@@ -44,6 +44,7 @@ import androidx.compose.ui.window.Dialog
 import com.lx3.mfilm.model.*
 import com.lx3.mfilm.platform.*
 import com.lx3.mfilm.settings.FilmRecipe
+import com.lx3.mfilm.settings.PhotoCatalogEntry
 import com.lx3.mfilm.ui.MainViewModel
 import com.lx3.mfilm.ui.components.FilmCanisterPhoto
 import kotlinx.coroutines.Job
@@ -404,6 +405,12 @@ fun DesktopStudio(
 ) {
     val vm = controller.vm
     val scope = rememberCoroutineScope()
+    // Keep LiveCanvasBridge alive for the entire DesktopStudio lifecycle (never killed by immersive mode)
+    DisposableEffect(vm) {
+        val bridge = LiveCanvasBridge(vm)
+        bridge.start()
+        onDispose { bridge.stop() }
+    }
     val allPhotos by vm.usbPhotos.collectAsState()
     val editorState by vm.editorState.collectAsState()
     val prefs by vm.preferences.collectAsState()
@@ -2637,6 +2644,24 @@ private fun StudioRightInspector(
     val chatState by vm.chatState.collectAsState()
     val aiConfig by vm.aiConfig.collectAsState()
     val desktopThumbs by vm.thumbnails.collectAsState()
+    val splitOriginalPreview by produceState<Bitmap?>(initialValue = null, editorState.activePhoto?.id) {
+        value = if (editorState.activePhoto == null) null else vm.renderOriginalMiniForSplit()
+    }
+    val aiActiveJob = chatState.backgroundJobs.firstOrNull { it.isActive }
+    var aiGlowActive by remember(chatState.lastAiTouchedMs) {
+        mutableStateOf(chatState.lastAiTouchedLabel != null && (System.currentTimeMillis() - chatState.lastAiTouchedMs < 4000L))
+    }
+    LaunchedEffect(chatState.lastAiTouchedMs) {
+        if (aiGlowActive) {
+            kotlinx.coroutines.delay(4000L)
+            aiGlowActive = false
+        }
+    }
+    val aiPulseActive = aiGlowActive
+    val lockedCount = chatState.activeSession?.safeLockedDomains?.size ?: 0
+    CompositionLocalProvider(
+        com.lx3.mfilm.ui.screens.LocalAiGlowDomains provides (if (aiPulseActive) chatState.lastAiTouchedDomains else emptySet())
+    ) {
 
     Column(modifier) {
         // Right Panel Tab Strip
@@ -2653,6 +2678,46 @@ private fun StudioRightInspector(
                 StudioPillButton(tab.label, controller.rightTab == tab, Modifier.weight(1f)) {
                     controller.rightTab = tab
                 }
+            }
+        }
+
+        // Persistent collapsible AI collaboration status rail (stays live even while editing in ADJUST/FILM/FRAMES!)
+        if (controller.rightTab != RightInspectorTab.AI_CHAT &&
+            (chatState.isSending || aiActiveJob != null || aiPulseActive || lockedCount > 0)
+        ) {
+            val statusLine = when {
+                chatState.isSending -> chatState.statusText ?: "AI 协作中…"
+                aiActiveJob != null -> "后台 ${aiActiveJob.done}/${aiActiveJob.total.coerceAtLeast(1)} · ${aiActiveJob.currentLabel}"
+                aiPulseActive -> "AI 刚调 · ${chatState.lastAiTouchedLabel}"
+                else -> "AI 参数锁已启用 · ${lockedCount}项"
+            }
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFF141417))
+                    .border(0.5.dp, if (chatState.isSending) Color(0x88E5392E) else Color(0x28FFFFFF))
+                    .clickable { controller.rightTab = RightInspectorTab.AI_CHAT }
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Box(
+                        Modifier.size(6.dp).clip(CircleShape).background(
+                            when {
+                                chatState.isSending -> Color(0xFFE5392E)
+                                aiPulseActive || aiActiveJob != null -> Color(0xFF52C48A)
+                                else -> Color(0xFFF0B44C)
+                            }
+                        )
+                    )
+                    Text(statusLine, color = Color(0xFFF5F4F0), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Text("展开AI", color = Color(0xFF52C48A), fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
             }
         }
 
@@ -2713,9 +2778,16 @@ private fun StudioRightInspector(
                     session = session,
                     isSending = chatState.isSending,
                     statusText = chatState.statusText,
+                    streamingText = chatState.streamingText,
+                    streamingReasoning = chatState.streamingReasoning,
+                    backgroundJobs = chatState.backgroundJobs,
+                    manualWidgets = chatState.manualWidgets,
                     activePhotoName = editorState.activePhoto?.baseName,
                     activeFace = editorState.face,
                     activeSettings = editorState.settings,
+                    activePreview = editorState.previewBitmap,
+                    originalPreview = splitOriginalPreview,
+                    filmStocks = filmStocks,
                     projectPhotos = filtered,
                     thumbnails = desktopThumbs,
                     onRequestThumb = { vm.requestThumbnail(it) },
@@ -2725,6 +2797,7 @@ private fun StudioRightInspector(
                     onRestoreSettings = vm::restoreChatSettingsSnapshot,
                     onTweakParam = vm::tweakAiParam,
                     onStripParam = vm::stripAiParam,
+                    onUpdateSettings = vm::updateSettings,
                     onPreviewLook = vm::previewAiLookProposal,
                     onAdoptLook = vm::adoptAiLookProposal,
                     onToggleFaceRetouch = vm::toggleAiFaceRetouch,
@@ -2735,6 +2808,12 @@ private fun StudioRightInspector(
                     onConfirmExport = onExportCurrent,
                     onOpenClipSheet = vm::clipAllVisiblePhotos,
                     onToggleStyleRefPhoto = vm::toggleAiStyleRefPhoto,
+                    onSetAgentMode = vm::setChatAgentMode,
+                    onToggleDeepThinking = vm::toggleChatDeepThinking,
+                    onToggleLockDomain = vm::toggleChatLockDomain,
+                    onSaveProjectMemory = vm::saveChatProjectMemory,
+                    onToggleManualWidget = vm::toggleManualWidget,
+                    onCancelJob = vm::cancelBackgroundJob,
                     onTextInputFocusChanged = { controller.textInputActive = it },
                     modifier = Modifier.weight(1f)
                 )
@@ -3014,12 +3093,13 @@ private fun StudioRightInspector(
                         HorizontalDivider(color = StudioColors.Border)
                         val activeIsCcd = curFilm?.isCcd == true
                         StudioSliderRow(if (activeIsCcd) "CCD 强度" else "胶片强度", s.intensity, 0f..1f, 1f) { v -> onUpdateSettings { it.copy(intensity = v) } }
-                        StudioSliderRow("迫冲 (Push)", s.pushStops, -1f..3f, 0f, formatValue = { "%+.1f".format(it) }) { v -> onUpdateSettings { it.copy(pushStops = v) } }
-                        StudioSliderRow(if (activeIsCcd) "CCD 电子彩噪" else "银盐颗粒", s.grainScale, 0f..2.2f, 1f, formatValue = { "%.2f".format(it) }) { v -> onUpdateSettings { it.copy(grainScale = v) } }
-                        StudioSliderRow(if (activeIsCcd) "噪点粗细" else "颗粒粗细", s.grainSize, 0.5f..2f, 1f, formatValue = { "%.2f".format(it) }) { v -> onUpdateSettings { it.copy(grainSize = v) } }
-                        StudioSliderRow(if (activeIsCcd) "高光溢出·拖影" else "高光红晕", s.halationScale, 0f..2.5f, 1f, formatValue = { "%.2f".format(it) }) { v -> onUpdateSettings { it.copy(halationScale = v) } }
-                        StudioSliderRow("高光柔光", s.bloomScale, 0f..1.5f, 0f, formatValue = { "%.2f".format(it) }) { v -> onUpdateSettings { it.copy(bloomScale = v) } }
-                        StudioSliderRow("镜头暗角", s.vignetteScale, 0f..2f, 1f, formatValue = { "%.2f".format(it) }) { v -> onUpdateSettings { it.copy(vignetteScale = v) } }
+                        StudioSliderRow("迫冲 (Push)", s.pushStops, -2f..3f, 0f, formatValue = { "%+.1f".format(it) }) { v -> onUpdateSettings { it.copy(pushStops = v) } }
+                        StudioSliderRow(if (activeIsCcd) "CCD 电子彩噪" else "银盐颗粒", s.grainScale, 0f..3.0f, 1f, formatValue = { "%.2f".format(it) }) { v -> onUpdateSettings { it.copy(grainScale = v) } }
+                        StudioSliderRow(if (activeIsCcd) "噪点粗细" else "颗粒粗细", s.grainSize, 0.5f..3.0f, 1f, formatValue = { "%.2f".format(it) }) { v -> onUpdateSettings { it.copy(grainSize = v) } }
+                        StudioSliderRow(if (activeIsCcd) "高光溢出·拖影" else "高光红晕", s.halationScale, 0f..3.0f, 1f, formatValue = { "%.2f".format(it) }) { v -> onUpdateSettings { it.copy(halationScale = v) } }
+                        StudioSliderRow(if (activeIsCcd) "满阱阈值" else "光晕阈值", s.halationThreshold, -0.60f..0.60f, 0f, formatValue = { "%+.0f".format(it * 100f) }) { v -> onUpdateSettings { it.copy(halationThreshold = v) } }
+                        StudioSliderRow("高光柔光", s.bloomScale, 0f..3.0f, 0f, formatValue = { "%.2f".format(it) }) { v -> onUpdateSettings { it.copy(bloomScale = v) } }
+                        StudioSliderRow("镜头暗角", s.vignetteScale, 0f..3.0f, 1f, formatValue = { "%.2f".format(it) }) { v -> onUpdateSettings { it.copy(vignetteScale = v) } }
 
                         Text("物理胶片漏光", color = StudioColors.TextSecondary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
@@ -3308,6 +3388,7 @@ private fun StudioRightInspector(
                 contentPadding = PaddingValues(0.dp)
             ) { Text("批量导出 ($filteredCount)", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold) }
         }
+    }
     }
 }
 

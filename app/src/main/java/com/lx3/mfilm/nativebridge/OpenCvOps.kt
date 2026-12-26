@@ -116,7 +116,7 @@ object OpenCvOps {
                 try {
                     val sigma = (maxOf(w, h) / 140.0).coerceIn(2.0, 12.0)
                     Imgproc.GaussianBlur(bgr, blurred, Size(0.0, 0.0), sigma)
-                    val amt = clarityAmt * 0.65
+                    val amt = clarityAmt * 1.15
                     Core.addWeighted(bgr, 1.0 + amt, blurred, -amt, 0.0, bgr)
                 } finally { blurred.release() }
             }
@@ -126,7 +126,7 @@ object OpenCvOps {
                 val blurred = Mat()
                 try {
                     Imgproc.GaussianBlur(bgr, blurred, Size(0.0, 0.0), 1.0)
-                    val amt = sharpAmt * 0.95
+                    val amt = sharpAmt * 1.85
                     Core.addWeighted(bgr, 1.0 + amt, blurred, -amt, 0.0, bgr)
                 } finally { blurred.release() }
             }

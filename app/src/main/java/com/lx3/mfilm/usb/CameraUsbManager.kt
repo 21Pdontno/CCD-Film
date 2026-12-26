@@ -21,6 +21,8 @@ import android.provider.DocumentsContract.Document
 import androidx.core.content.ContextCompat
 import androidx.documentfile.provider.DocumentFile
 import androidx.exifinterface.media.ExifInterface
+import com.drew.imaging.ImageMetadataReader
+import com.drew.metadata.exif.PanasonicRawIFD0Directory
 import com.lx3.mfilm.model.ALL_RAW_EXTS
 import com.lx3.mfilm.model.CameraConnectionState
 import com.lx3.mfilm.model.CameraPhotoItem
@@ -61,7 +63,7 @@ class CameraUsbManager(private val context: Context) {
             0x040A to "Kodak",
             0x04E8 to "Samsung",
             0x08AB to "Sigma",
-            0x177C to "Leica"
+            0x1A98 to "Leica"
         )
         private val RAW_EXTS = ALL_RAW_EXTS
         private val JPG_EXTS = com.lx3.mfilm.model.RASTER_EXTS
@@ -132,16 +134,16 @@ class CameraUsbManager(private val context: Context) {
             .thenByDescending { it.folderName }.thenByDescending { it.baseName }).map { it.copy(scanGeneration = generation,id=it.id+"@"+generation) }
     }
 
-    private val scannedFiles = mutableMapOf<String,Pair<Long,Long>>()
+    private val scannedFiles = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Long>>()
     private var activeMscDevice: UsbMassStorageDevice? = null
     private var activeFileSystem: FileSystem? = null
-    private val mscFileMap = mutableMapOf<String, UsbFile>()
+    private val mscFileMap = java.util.concurrent.ConcurrentHashMap<String, UsbFile>()
 
     // Optional virtual LX3 SD folder for Android Emulator / offline testing (never overrides real USB)
-    private val simFileMap = mutableMapOf<String, File>()
+    private val simFileMap = java.util.concurrent.ConcurrentHashMap<String, File>()
 
     // SAF (Storage Access Framework) mounted camera USB volume map
-    private val safUriMap = mutableMapOf<String, Uri>()
+    private val safUriMap = java.util.concurrent.ConcurrentHashMap<String, Uri>()
 
     private val sessionId=java.util.UUID.randomUUID().toString()
     private var activeMtpDevice: MtpDevice? = null
@@ -656,6 +658,16 @@ class CameraUsbManager(private val context: Context) {
         return result.sortedByDescending { it.lastModified }
     }
 
+    /**
+     * Extracts embedded preview JPEG from Panasonic RW2 buffers via official `metadata-extractor`
+     * (`PanasonicRawIFD0Directory.TAG_JPG_FROM_RAW`) before falling back to structured segment slicing.
+     */
+    private fun extractRw2PreviewWithMetadataExtractor(buf: ByteArray, len: Int): ByteArray? = runCatching {
+        val meta = ImageMetadataReader.readMetadata(java.io.ByteArrayInputStream(buf, 0, len))
+        val dir = meta.getFirstDirectoryOfType(PanasonicRawIFD0Directory::class.java) ?: return@runCatching null
+        dir.getByteArray(PanasonicRawIFD0Directory.TagJpgFromRaw)?.takeIf { it.size > 4096 }
+    }.getOrNull()
+
     private fun readLe16(b: ByteArray, off: Int): Int =
         (b[off].toInt() and 0xFF) or ((b[off + 1].toInt() and 0xFF) shl 8)
 
@@ -666,8 +678,7 @@ class CameraUsbManager(private val context: Context) {
             ((b[off + 3].toInt() and 0xFF) shl 24)
 
     /**
-     * Parses Panasonic RW2 (II 0x0055) IFD0 tag 0x002E (JpgFromRaw) to find the exact
-     * offset & length of the full-resolution embedded preview JPEG (~600-950KB).
+     * Fast offset-only probe for USB MSC partial reads (reads only 16 KB header before seeking to exact range).
      */
     private fun parseRw2JpgFromRawRange(header: ByteArray, validLen: Int): Pair<Int, Int>? {
         if (validLen < 32) return null
@@ -742,12 +753,8 @@ class CameraUsbManager(private val context: Context) {
                             if (total > 4096) out to total else null
                         }
                     }.getOrNull() ?: return@withContext null
-                    val rw2Range = parseRw2JpgFromRawRange(buf.first, buf.second)
-                    val jpegBytes = if (rw2Range != null && rw2Range.first.toLong() + rw2Range.second.toLong() <= buf.second.toLong()) {
-                        buf.first.copyOfRange(rw2Range.first, rw2Range.first + rw2Range.second)
-                    } else {
-                        sliceLargestJpeg(buf.first, buf.second)
-                    }
+                    val jpegBytes = extractRw2PreviewWithMetadataExtractor(buf.first, buf.second)
+                        ?: sliceLargestJpeg(buf.first, buf.second)
                     jpegBytes?.let { decodePreviewJpegBytes(it) }
                 }
                 else -> null
@@ -774,18 +781,47 @@ class CameraUsbManager(private val context: Context) {
         return if (done >= length) out else null
     }
 
+    /** Finds the largest valid standalone JPEG inside [buf] by tracking nested SOI/EOI depth cleanly. */
     private fun sliceLargestJpeg(buf: ByteArray, len: Int): ByteArray? {
-        val firstSoi = (0 until len - 3).firstOrNull {
-            buf[it] == 0xFF.toByte() && buf[it + 1] == 0xD8.toByte() && buf[it + 2] == 0xFF.toByte()
-        } ?: return null
-        var lastEoi = -1
-        for (i in len - 2 downTo firstSoi + 3) {
-            if (buf[i] == 0xFF.toByte() && buf[i + 1] == 0xD9.toByte()) {
-                lastEoi = i + 2
-                break
+        var bestStart = -1
+        var bestEnd = -1
+        var pos = 0
+        while (pos + 4 < len) {
+            if (buf[pos] == 0xFF.toByte() && buf[pos + 1] == 0xD8.toByte() && buf[pos + 2] == 0xFF.toByte()) {
+                var depth = 1
+                var scan = pos + 2
+                var foundEnd = -1
+                while (scan + 1 < len) {
+                    if (buf[scan] == 0xFF.toByte()) {
+                        val m = buf[scan + 1].toInt() and 0xFF
+                        if (m == 0xD8 && scan + 2 < len && buf[scan + 2] == 0xFF.toByte()) {
+                            depth++
+                            scan += 2
+                            continue
+                        } else if (m == 0xD9) {
+                            depth--
+                            if (depth == 0) {
+                                foundEnd = scan + 2
+                                break
+                            }
+                            scan += 2
+                            continue
+                        }
+                    }
+                    scan++
+                }
+                if (foundEnd > pos + 4096) {
+                    if (foundEnd - pos > bestEnd - bestStart) {
+                        bestStart = pos
+                        bestEnd = foundEnd
+                    }
+                    pos = foundEnd
+                    continue
+                }
             }
+            pos++
         }
-        return if (lastEoi > firstSoi + 4096) buf.copyOfRange(firstSoi, lastEoi) else null
+        return if (bestStart >= 0 && bestEnd > bestStart + 4096) buf.copyOfRange(bestStart, bestEnd) else null
     }
 
     private fun decodePreviewJpegBytes(bytes: ByteArray): Bitmap? = runCatching {
@@ -841,7 +877,7 @@ class CameraUsbManager(private val context: Context) {
                         } else {
                             bmp.recycle()
                         }
-                        if (bestArea >= 160 * 120) return best
+                        if (bestArea >= 640 * 480) return best
                         pos = foundEnd
                         continue
                     }

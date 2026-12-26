@@ -95,15 +95,22 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
+import com.lx3.mfilm.ai.AgentMode
 import com.lx3.mfilm.ai.AiConfig
 import com.lx3.mfilm.ai.BatchPlanProposal
 import com.lx3.mfilm.ai.ChatProjectSession
 import com.lx3.mfilm.ai.DarkroomChatMessage
 import com.lx3.mfilm.ai.DarkroomCommit
+import com.lx3.mfilm.ai.DarkroomJobRecord
 import com.lx3.mfilm.ai.DarkroomVersionUtils
+import com.lx3.mfilm.ai.DarkroomWidgetType
 import com.lx3.mfilm.ai.ExportProposal
 import com.lx3.mfilm.ai.LookProposal
 import com.lx3.mfilm.ai.ParamDiffChip
+import com.lx3.mfilm.ai.ProjectMemoryBrief
+import com.lx3.mfilm.model.BuiltinFilmStocks
+import com.lx3.mfilm.model.FilmStock
 import com.lx3.mfilm.model.CameraPhotoItem
 import com.lx3.mfilm.model.DevelopSettings
 import com.lx3.mfilm.model.FaceRegion
@@ -143,7 +150,14 @@ data class AiChatUiState(
     val sessions: List<ChatProjectSession> = emptyList(),
     val activeSessionId: String? = null,
     val isSending: Boolean = false,
-    val statusText: String? = null
+    val statusText: String? = null,
+    val streamingText: String? = null,
+    val streamingReasoning: String? = null,
+    val backgroundJobs: List<DarkroomJobRecord> = emptyList(),
+    val manualWidgets: List<DarkroomWidgetType> = emptyList(),
+    val lastAiTouchedDomains: Set<String> = emptySet(),
+    val lastAiTouchedLabel: String? = null,
+    val lastAiTouchedMs: Long = 0L
 ) {
     val activeSession: ChatProjectSession?
         get() = sessions.firstOrNull { it.id == activeSessionId } ?: sessions.firstOrNull()
@@ -178,6 +192,8 @@ fun AiChatTabScreen(
     aiConfig: AiConfig,
     activePhotoName: String?,
     activePhotoPreview: Bitmap?,
+    originalPreview: Bitmap? = null,
+    filmStocks: List<FilmStock> = BuiltinFilmStocks,
     activeSettings: DevelopSettings = DevelopSettings(),
     activeFace: FaceRegion? = null,
     isComparingOriginal: Boolean = false,
@@ -196,6 +212,7 @@ fun AiChatTabScreen(
     onRevertLastCommit: () -> Unit = {},
     onTweakParam: (String, Float) -> Unit = { _, _ -> },
     onStripParam: (String) -> Unit = {},
+    onUpdateSettings: ((DevelopSettings) -> DevelopSettings) -> Unit = {},
     onPreviewLook: (LookProposal) -> Unit = {},
     onAdoptLook: (LookProposal) -> Unit = {},
     onToggleFaceRetouch: (Int) -> Unit = {},
@@ -209,6 +226,12 @@ fun AiChatTabScreen(
     onToggleClipPhoto: (String) -> Unit = {},
     onClipAllPhotos: () -> Unit = {},
     onToggleStyleRefPhoto: (String) -> Unit = {},
+    onSetAgentMode: (AgentMode) -> Unit = {},
+    onToggleDeepThinking: () -> Unit = {},
+    onToggleLockDomain: (String) -> Unit = {},
+    onSaveProjectMemory: (ProjectMemoryBrief) -> Unit = {},
+    onToggleManualWidget: (DarkroomWidgetType) -> Unit = {},
+    onCancelJob: (String) -> Unit = {},
     onPickPhoto: () -> Unit,
     onOpenActivePhotoEditor: () -> Unit,
     onUpdateAiConfig: ((AiConfig) -> AiConfig) -> Unit,
@@ -499,9 +522,16 @@ fun AiChatTabScreen(
             session = session,
             isSending = chatState.isSending,
             statusText = chatState.statusText,
+            streamingText = chatState.streamingText,
+            streamingReasoning = chatState.streamingReasoning,
+            backgroundJobs = chatState.backgroundJobs,
+            manualWidgets = chatState.manualWidgets,
             activePhotoName = activePhotoName,
             activeFace = activeFace,
             activeSettings = activeSettings,
+            activePreview = activePhotoPreview,
+            originalPreview = originalPreview,
+            filmStocks = filmStocks,
             projectPhotos = projectPhotos,
             thumbnails = thumbnails,
             onRequestThumb = onRequestThumb,
@@ -511,6 +541,7 @@ fun AiChatTabScreen(
             onRestoreSettings = onRestoreSettings,
             onTweakParam = onTweakParam,
             onStripParam = onStripParam,
+            onUpdateSettings = onUpdateSettings,
             onPreviewLook = onPreviewLook,
             onAdoptLook = onAdoptLook,
             onToggleFaceRetouch = onToggleFaceRetouch,
@@ -521,6 +552,12 @@ fun AiChatTabScreen(
             onConfirmExport = onConfirmExport,
             onOpenClipSheet = { showClipSheet = true },
             onToggleStyleRefPhoto = onToggleStyleRefPhoto,
+            onSetAgentMode = onSetAgentMode,
+            onToggleDeepThinking = onToggleDeepThinking,
+            onToggleLockDomain = onToggleLockDomain,
+            onSaveProjectMemory = onSaveProjectMemory,
+            onToggleManualWidget = onToggleManualWidget,
+            onCancelJob = onCancelJob,
             modifier = Modifier
                 .weight(if (activePhotoPreview != null) 0.56f else 0.84f)
                 .background(V2Darkroom.SheetBg)
@@ -567,7 +604,8 @@ fun AiChatTabScreen(
 /**
  * Floating Half-Screen Editor Chat Sheet (also upgraded to V2 aesthetic + Dial + A/B + Export Gate).
  */
-@OptIn(ExperimentalMaterial3Api::class)
+enum class EditorAiDockState { COLLAPSED, HALF, FULL }
+
 @Composable
 fun EditorAiChatSheet(
     chatState: AiChatUiState,
@@ -575,16 +613,23 @@ fun EditorAiChatSheet(
     activePhotoName: String?,
     activeFace: FaceRegion? = null,
     activeSettings: DevelopSettings = DevelopSettings(),
+    activePreview: Bitmap? = null,
+    originalPreview: Bitmap? = null,
+    filmStocks: List<FilmStock> = BuiltinFilmStocks,
     projectPhotos: List<CameraPhotoItem> = emptyList(),
     thumbnails: Map<String, Bitmap> = emptyMap(),
+    dockState: EditorAiDockState = EditorAiDockState.HALF,
+    onSetDockState: (EditorAiDockState) -> Unit = {},
     onRequestThumb: (CameraPhotoItem) -> Unit = {},
     onSendMessage: (String) -> Unit,
     onStopGenerating: () -> Unit,
     onRestoreSettings: (DevelopSettings) -> Unit,
     onCheckoutCommit: (String) -> Unit = {},
     onRevertLastCommit: () -> Unit = {},
+    onRevertLastAiCommit: () -> Unit = {},
     onTweakParam: (String, Float) -> Unit = { _, _ -> },
     onStripParam: (String) -> Unit = {},
+    onUpdateSettings: ((DevelopSettings) -> DevelopSettings) -> Unit = {},
     onPreviewLook: (LookProposal) -> Unit = {},
     onAdoptLook: (LookProposal) -> Unit = {},
     onToggleFaceRetouch: (Int) -> Unit = {},
@@ -596,115 +641,209 @@ fun EditorAiChatSheet(
     onToggleClipPhoto: (String) -> Unit = {},
     onClipAllPhotos: () -> Unit = {},
     onToggleStyleRefPhoto: (String) -> Unit = {},
+    onSetAgentMode: (AgentMode) -> Unit = {},
+    onToggleDeepThinking: () -> Unit = {},
+    onToggleLockDomain: (String) -> Unit = {},
+    onSaveProjectMemory: (ProjectMemoryBrief) -> Unit = {},
+    onToggleManualWidget: (DarkroomWidgetType) -> Unit = {},
+    onCancelJob: (String) -> Unit = {},
     onUpdateAiConfig: ((AiConfig) -> AiConfig) -> Unit,
     onTestAiConnection: suspend (AiConfig) -> Result<String>,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
     var showApiSettings by remember { mutableStateOf(false) }
     var showClipSheet by remember { mutableStateOf(false) }
     val session = chatState.activeSession
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = V2Darkroom.SheetBg,
-        scrimColor = Color.Black.copy(alpha = 0.25f),
-        dragHandle = null
-    ) {
-        Column(
-            modifier = Modifier
+    // Non-modal dockable co-editing panel: zero scrim, top canvas stays 100% interactive at all times!
+    if (dockState == EditorAiDockState.COLLAPSED) {
+        val activeJob = chatState.backgroundJobs.firstOrNull { it.isActive }
+        val pillText = when {
+            chatState.isSending -> chatState.statusText ?: "AI 协作中…"
+            activeJob != null -> "后台 ${activeJob.done}/${activeJob.total.coerceAtLeast(1)}"
+            !chatState.lastAiTouchedLabel.isNullOrBlank() &&
+                System.currentTimeMillis() - chatState.lastAiTouchedMs < 4000L -> "AI 刚调 · ${chatState.lastAiTouchedLabel}"
+            else -> "AI 暗房 · ${if (session?.safeAgentMode == AgentMode.DISCUSS) "探讨" else "共改"}"
+        }
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = Color(0xE6101012),
+            border = BorderStroke(
+                width = 0.8.dp,
+                color = if (chatState.isSending) V2Darkroom.LeicaRed.copy(alpha = 0.75f) else Color(0x38FFFFFF)
+            ),
+            shadowElevation = 10.dp,
+            modifier = modifier
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+                .clickable { onSetDockState(EditorAiDockState.HALF) }
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp)
+            ) {
+                if (chatState.isSending) {
+                    CircularProgressIndicator(
+                        color = V2Darkroom.LeicaRed,
+                        strokeWidth = 1.6.dp,
+                        modifier = Modifier.size(12.dp)
+                    )
+                } else {
+                    Box(Modifier.size(7.dp).clip(CircleShape).background(if (aiConfig.isConfigured) V2Darkroom.LeicaRed else V2Darkroom.InkMuted))
+                }
+                Text(
+                    pillText,
+                    color = V2Darkroom.InkPrimary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text("展开", color = V2Darkroom.SafeMint, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    } else {
+        val heightFrac = if (dockState == EditorAiDockState.FULL) 0.78f else 0.46f
+        Surface(
+            shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+            color = V2Darkroom.SheetBg.copy(alpha = 0.96f),
+            border = BorderStroke(0.8.dp, Color(0x28FFFFFF)),
+            shadowElevation = 16.dp,
+            modifier = modifier
                 .fillMaxWidth()
-                .fillMaxHeight(0.58f)
+                .fillMaxHeight(heightFrac)
                 .navigationBarsPadding()
                 .imePadding()
         ) {
-            // Grabber
-            Box(
-                Modifier
-                    .padding(top = 8.dp, bottom = 4.dp)
-                    .width(36.dp)
-                    .height(4.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(Color(0x33FFFFFF))
-                    .align(Alignment.CenterHorizontally)
-            )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Box(Modifier.size(7.dp).clip(CircleShape).background(V2Darkroom.LeicaRed))
-                Text(
-                    "暗房对话 · ${session?.title ?: "当前项目"}",
-                    color = V2Darkroom.InkPrimary,
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
+            Column(modifier = Modifier.fillMaxSize()) {
+                Box(
+                    Modifier
+                        .padding(top = 7.dp, bottom = 3.dp)
+                        .width(38.dp)
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(Color(0x44FFFFFF))
+                        .align(Alignment.CenterHorizontally)
+                        .clickable {
+                            onSetDockState(
+                                if (dockState == EditorAiDockState.HALF) EditorAiDockState.FULL else EditorAiDockState.HALF
+                            )
+                        }
                 )
-                if (session?.safeCommits?.isNotEmpty() == true) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(Modifier.size(7.dp).clip(CircleShape).background(V2Darkroom.LeicaRed))
                     Text(
-                        "↩ 回退",
+                        "暗房协作 · ${session?.title ?: "当前项目"}",
+                        color = V2Darkroom.InkPrimary,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (session?.safeCommits?.any { it.safeAuthor == "AI" && !it.isOriginal } == true) {
+                        Text(
+                            "仅撤AI",
+                            color = V2Darkroom.InkSecondary,
+                            fontSize = 10.sp,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(V2Darkroom.PillFrost)
+                                .clickable { onRevertLastAiCommit() }
+                                .padding(horizontal = 7.dp, vertical = 3.5.dp)
+                        )
+                    }
+                    Text(
+                        if (dockState == EditorAiDockState.FULL) "半屏" else "放大",
                         color = V2Darkroom.InkSecondary,
-                        fontSize = 11.5.sp,
+                        fontSize = 10.sp,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(10.dp))
                             .background(V2Darkroom.PillFrost)
-                            .clickable { onRevertLastCommit() }
-                            .padding(horizontal = 9.dp, vertical = 4.dp)
+                            .clickable {
+                                onSetDockState(if (dockState == EditorAiDockState.FULL) EditorAiDockState.HALF else EditorAiDockState.FULL)
+                            }
+                            .padding(horizontal = 7.dp, vertical = 3.5.dp)
+                    )
+                    Text(
+                        "收起",
+                        color = V2Darkroom.InkPrimary,
+                        fontSize = 10.sp,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(V2Darkroom.PillFrostStrong)
+                            .clickable { onSetDockState(EditorAiDockState.COLLAPSED) }
+                            .padding(horizontal = 7.dp, vertical = 3.5.dp)
+                    )
+                    IconButton(onClick = { showApiSettings = true }, modifier = Modifier.size(26.dp)) {
+                        Icon(Icons.Outlined.Settings, "设置", tint = V2Darkroom.InkSecondary, modifier = Modifier.size(15.dp))
+                    }
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(26.dp)) {
+                        Icon(Icons.Filled.Close, "关闭", tint = V2Darkroom.InkSecondary, modifier = Modifier.size(15.dp))
+                    }
+                }
+
+                if (session?.safeCommits?.isNotEmpty() == true) {
+                    FilmstripVersionRail(
+                        commits = session.safeCommits,
+                        headCommitId = session.headCommitId,
+                        onCheckout = onCheckoutCommit,
+                        onRevert = onRevertLastCommit,
+                        showRevertButton = false,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 3.dp)
                     )
                 }
-                IconButton(onClick = { showApiSettings = true }, modifier = Modifier.size(30.dp)) {
-                    Icon(Icons.Outlined.Settings, "设置", tint = V2Darkroom.InkSecondary, modifier = Modifier.size(16.dp))
-                }
-                IconButton(onClick = onDismiss, modifier = Modifier.size(30.dp)) {
-                    Icon(Icons.Filled.Close, "关闭", tint = V2Darkroom.InkSecondary, modifier = Modifier.size(17.dp))
-                }
-            }
 
-            if (session?.safeCommits?.isNotEmpty() == true) {
-                FilmstripVersionRail(
-                    commits = session.safeCommits,
-                    headCommitId = session.headCommitId,
-                    onCheckout = onCheckoutCommit,
-                    onRevert = onRevertLastCommit,
-                    showRevertButton = false,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+                DarkroomChatConversationBody(
+                    session = session,
+                    isSending = chatState.isSending,
+                    statusText = chatState.statusText,
+                    streamingText = chatState.streamingText,
+                    streamingReasoning = chatState.streamingReasoning,
+                    backgroundJobs = chatState.backgroundJobs,
+                    manualWidgets = chatState.manualWidgets,
+                    activePhotoName = activePhotoName,
+                    activeFace = activeFace,
+                    activeSettings = activeSettings,
+                    activePreview = activePreview,
+                    originalPreview = originalPreview,
+                    filmStocks = filmStocks,
+                    projectPhotos = projectPhotos,
+                    thumbnails = thumbnails,
+                    onRequestThumb = onRequestThumb,
+                    compact = true,
+                    onSendMessage = { if (!aiConfig.isConfigured) showApiSettings = true else onSendMessage(it) },
+                    onStopGenerating = onStopGenerating,
+                    onRestoreSettings = onRestoreSettings,
+                    onTweakParam = onTweakParam,
+                    onStripParam = onStripParam,
+                    onUpdateSettings = onUpdateSettings,
+                    onPreviewLook = onPreviewLook,
+                    onAdoptLook = onAdoptLook,
+                    onToggleFaceRetouch = onToggleFaceRetouch,
+                    onToggleBatchItem = onToggleBatchItem,
+                    onConfirmBatchPlan = onConfirmBatchPlan,
+                    onRevertBatchCommit = onRevertBatchCommit,
+                    onConfirmExportProposal = onConfirmExportProposal,
+                    onConfirmExport = onConfirmExport,
+                    onOpenClipSheet = { showClipSheet = true },
+                    onToggleStyleRefPhoto = onToggleStyleRefPhoto,
+                    onSetAgentMode = onSetAgentMode,
+                    onToggleDeepThinking = onToggleDeepThinking,
+                    onToggleLockDomain = onToggleLockDomain,
+                    onSaveProjectMemory = onSaveProjectMemory,
+                    onToggleManualWidget = onToggleManualWidget,
+                    onCancelJob = onCancelJob,
+                    modifier = Modifier.weight(1f)
                 )
             }
-
-            DarkroomChatConversationBody(
-                session = session,
-                isSending = chatState.isSending,
-                statusText = chatState.statusText,
-                activePhotoName = activePhotoName,
-                activeFace = activeFace,
-                activeSettings = activeSettings,
-                projectPhotos = projectPhotos,
-                thumbnails = thumbnails,
-                onRequestThumb = onRequestThumb,
-                compact = true,
-                onSendMessage = { if (!aiConfig.isConfigured) showApiSettings = true else onSendMessage(it) },
-                onStopGenerating = onStopGenerating,
-                onRestoreSettings = onRestoreSettings,
-                onTweakParam = onTweakParam,
-                onStripParam = onStripParam,
-                onPreviewLook = onPreviewLook,
-                onAdoptLook = onAdoptLook,
-                onToggleFaceRetouch = onToggleFaceRetouch,
-                onToggleBatchItem = onToggleBatchItem,
-                onConfirmBatchPlan = onConfirmBatchPlan,
-                onRevertBatchCommit = onRevertBatchCommit,
-                onConfirmExportProposal = onConfirmExportProposal,
-                onConfirmExport = onConfirmExport,
-                onOpenClipSheet = { showClipSheet = true },
-                onToggleStyleRefPhoto = onToggleStyleRefPhoto,
-                modifier = Modifier.weight(1f)
-            )
         }
     }
 
@@ -741,9 +880,16 @@ fun DarkroomChatConversationBody(
     session: ChatProjectSession?,
     isSending: Boolean,
     statusText: String?,
+    streamingText: String? = null,
+    streamingReasoning: String? = null,
+    backgroundJobs: List<DarkroomJobRecord> = emptyList(),
+    manualWidgets: List<DarkroomWidgetType> = emptyList(),
     activePhotoName: String?,
     activeFace: FaceRegion? = null,
     activeSettings: DevelopSettings = DevelopSettings(),
+    activePreview: Bitmap? = null,
+    originalPreview: Bitmap? = null,
+    filmStocks: List<FilmStock> = BuiltinFilmStocks,
     projectPhotos: List<CameraPhotoItem> = emptyList(),
     thumbnails: Map<String, Bitmap> = emptyMap(),
     onRequestThumb: (CameraPhotoItem) -> Unit = {},
@@ -753,6 +899,7 @@ fun DarkroomChatConversationBody(
     onRestoreSettings: (DevelopSettings) -> Unit,
     onTweakParam: (String, Float) -> Unit,
     onStripParam: (String) -> Unit,
+    onUpdateSettings: ((DevelopSettings) -> DevelopSettings) -> Unit = {},
     onPreviewLook: (LookProposal) -> Unit,
     onAdoptLook: (LookProposal) -> Unit,
     onToggleFaceRetouch: (Int) -> Unit,
@@ -763,6 +910,12 @@ fun DarkroomChatConversationBody(
     onConfirmExport: () -> Unit,
     onOpenClipSheet: () -> Unit,
     onToggleStyleRefPhoto: (String) -> Unit,
+    onSetAgentMode: (AgentMode) -> Unit = {},
+    onToggleDeepThinking: () -> Unit = {},
+    onToggleLockDomain: (String) -> Unit = {},
+    onSaveProjectMemory: (ProjectMemoryBrief) -> Unit = {},
+    onToggleManualWidget: (DarkroomWidgetType) -> Unit = {},
+    onCancelJob: (String) -> Unit = {},
     onTextInputFocusChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -770,15 +923,61 @@ fun DarkroomChatConversationBody(
     val clippedKeys = session?.safeClippedPhotoKeys.orEmpty()
     val styleRefKey = session?.styleRefPhotoKey
     var draft by remember { mutableStateOf("") }
+    var showMemoryDialog by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
 
-    LaunchedEffect(messages.size, isSending) {
-        if (messages.isNotEmpty()) {
-            runCatching { listState.animateScrollToItem(messages.lastIndex) }
+    LaunchedEffect(messages.size, isSending, streamingText?.length ?: 0) {
+        if (messages.isNotEmpty() || !streamingText.isNullOrBlank()) {
+            val target = (messages.size + if (isSending) 1 else 0 - 1).coerceAtLeast(0)
+            runCatching { listState.animateScrollToItem(target) }
         }
     }
 
+    if (showMemoryDialog && session != null) {
+        ProjectMemoryDialog(
+            projectTitle = session.title,
+            memory = session.safeMemory,
+            onSave = onSaveProjectMemory,
+            onDismiss = { showMemoryDialog = false }
+        )
+    }
+
     Column(modifier = modifier.fillMaxWidth()) {
+        AiCoEditModeStrip(
+            mode = session?.safeAgentMode ?: AgentMode.ACT,
+            deepThinking = session?.deepThinking ?: false,
+            lockedDomains = session?.safeLockedDomains.orEmpty(),
+            memoryEmpty = session?.safeMemory?.isEmpty() ?: true,
+            activeJobs = backgroundJobs,
+            onSetMode = onSetAgentMode,
+            onToggleDeepThinking = onToggleDeepThinking,
+            onToggleLock = onToggleLockDomain,
+            onOpenMemory = { showMemoryDialog = true },
+            onCancelJob = onCancelJob,
+            onRequestManualWidget = onToggleManualWidget
+        )
+
+        if (manualWidgets.isNotEmpty()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                manualWidgets.forEach { wt ->
+                    DarkroomWidgetHost(
+                        widget = wt,
+                        activeSettings = activeSettings,
+                        filmStocks = filmStocks,
+                        activePreview = activePreview,
+                        originalPreview = originalPreview,
+                        onUpdateSettings = onUpdateSettings,
+                        onDismiss = { onToggleManualWidget(wt) }
+                    )
+                }
+            }
+        }
+
         if (messages.isEmpty()) {
             LazyColumn(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -830,12 +1029,16 @@ fun DarkroomChatConversationBody(
                         isSending = isSending,
                         activeFace = activeFace,
                         activeSettings = activeSettings,
+                        activePreview = activePreview,
+                        originalPreview = originalPreview,
+                        filmStocks = filmStocks,
                         projectPhotos = projectPhotos,
                         thumbnails = thumbnails,
                         onRequestThumb = onRequestThumb,
                         onRestoreSettings = onRestoreSettings,
                         onTweakParam = onTweakParam,
                         onStripParam = onStripParam,
+                        onUpdateSettings = onUpdateSettings,
                         onPreviewLook = onPreviewLook,
                         onAdoptLook = onAdoptLook,
                         onToggleFaceRetouch = onToggleFaceRetouch,
@@ -850,21 +1053,35 @@ fun DarkroomChatConversationBody(
 
                 if (isSending) {
                     item(key = "typing") {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.padding(vertical = 4.dp)
-                        ) {
-                            CircularProgressIndicator(
-                                color = V2Darkroom.InkPrimary,
-                                strokeWidth = 1.6.dp,
-                                modifier = Modifier.size(13.dp)
-                            )
-                            Text(
-                                text = statusText ?: "正在暗房显影…",
-                                color = V2Darkroom.InkSecondary,
-                                fontSize = 11.5.sp
-                            )
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(vertical = 4.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    color = V2Darkroom.InkPrimary,
+                                    strokeWidth = 1.6.dp,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = statusText ?: "正在暗房显影…",
+                                    color = V2Darkroom.InkSecondary,
+                                    fontSize = 11.5.sp
+                                )
+                            }
+                            if (!streamingReasoning.isNullOrBlank()) {
+                                ReasoningCollapsibleBubble(streamingReasoning)
+                            }
+                            if (!streamingText.isNullOrBlank()) {
+                                Markdown(
+                                    content = streamingText,
+                                    colors = markdownColor(text = Color(0xFFDFDDD7)),
+                                    typography = markdownTypography(
+                                        text = TextStyle(fontSize = 12.6.sp, lineHeight = 18.5.sp, color = Color(0xFFDFDDD7)),
+                                        paragraph = TextStyle(fontSize = 12.6.sp, lineHeight = 18.5.sp, color = Color(0xFFDFDDD7))
+                                    )
+                                )
+                            }
                         }
                     }
                 }
@@ -1060,12 +1277,8 @@ fun FilmstripVersionRail(
         ) {
             items(commits, key = { it.id }) { commit ->
                 val active = commit.id == headCommitId
-                val thumb by produceState<Bitmap?>(initialValue = null, commit.snapshotPath) {
-                    val p = commit.snapshotPath
-                    value = if (p.isNullOrBlank()) null else withContext(Dispatchers.IO) {
-                        val f = File(p)
-                        if (f.isFile) runCatching { f.inputStream().use { inp -> BitmapFactory.decodeStream(inp) } }.getOrNull() else null
-                    }
+                val snapFile = remember(commit.snapshotPath) {
+                    commit.snapshotPath?.takeIf { it.isNotBlank() }?.let(::File)?.takeIf { it.isFile }
                 }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -1093,10 +1306,9 @@ fun FilmstripVersionRail(
                                 ),
                             contentAlignment = Alignment.Center
                         ) {
-                            val thumbBmp = thumb
-                            if (thumbBmp != null) {
-                                Image(
-                                    bitmap = thumbBmp.displayImage(),
+                            if (snapFile != null) {
+                                AsyncImage(
+                                    model = snapFile,
                                     contentDescription = commit.label,
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize()
@@ -1108,6 +1320,23 @@ fun FilmstripVersionRail(
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.SemiBold
                                 )
+                            }
+                            if (!commit.isOriginal) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(2.dp)
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(if (commit.safeAuthor == "HUMAN") V2Darkroom.SafeMint else V2Darkroom.LeicaRed)
+                                        .padding(horizontal = 2.5.dp, vertical = 0.5.dp)
+                                ) {
+                                    Text(
+                                        if (commit.safeAuthor == "HUMAN") "人" else "AI",
+                                        color = Color.Black,
+                                        fontSize = 6.5.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
                             }
                         }
                         Spacer(Modifier.height(2.dp))
@@ -1148,12 +1377,16 @@ private fun V2ChatMessageItem(
     isSending: Boolean = false,
     activeFace: FaceRegion?,
     activeSettings: DevelopSettings,
+    activePreview: Bitmap? = null,
+    originalPreview: Bitmap? = null,
+    filmStocks: List<FilmStock> = BuiltinFilmStocks,
     projectPhotos: List<CameraPhotoItem>,
     thumbnails: Map<String, Bitmap>,
     onRequestThumb: (CameraPhotoItem) -> Unit,
     onRestoreSettings: (DevelopSettings) -> Unit,
     onTweakParam: (String, Float) -> Unit,
     onStripParam: (String) -> Unit,
+    onUpdateSettings: ((DevelopSettings) -> DevelopSettings) -> Unit = {},
     onPreviewLook: (LookProposal) -> Unit,
     onAdoptLook: (LookProposal) -> Unit,
     onToggleFaceRetouch: (Int) -> Unit,
@@ -1193,6 +1426,9 @@ private fun V2ChatMessageItem(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        if (!msg.reasoningText.isNullOrBlank()) {
+            ReasoningCollapsibleBubble(msg.reasoningText)
+        }
         Markdown(
             content = msg.text,
             colors = markdownColor(
@@ -1208,6 +1444,18 @@ private fun V2ChatMessageItem(
                 h3 = TextStyle(fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = V2Darkroom.InkPrimary)
             )
         )
+
+        // 0. Declarative Native Darkroom Widgets (MCP-Apps-inspired live bi-directional controls)
+        msg.safeWidgets.forEach { wt ->
+            DarkroomWidgetHost(
+                widget = wt,
+                activeSettings = activeSettings,
+                filmStocks = filmStocks,
+                activePreview = activePreview,
+                originalPreview = originalPreview,
+                onUpdateSettings = onUpdateSettings
+            )
+        }
 
         // 1. Interactive Frosted Parameter Diff Pills + Leica Optical Tick Ruler Dial
         val chips = msg.safeDiffChips
@@ -1369,12 +1617,8 @@ private fun V2ChatMessageItem(
                 ) {
                     looks.forEachIndexed { idx, look ->
                         val picked = idx == pickedIdx
-                        val bmp by produceState<Bitmap?>(initialValue = null, look.snapshotPath) {
-                            val p = look.snapshotPath
-                            value = if (p.isNullOrBlank()) null else withContext(Dispatchers.IO) {
-                                val f = File(p)
-                                if (f.isFile) runCatching { f.inputStream().use { inp -> BitmapFactory.decodeStream(inp) } }.getOrNull() else null
-                            }
+                        val lookFile = remember(look.snapshotPath) {
+                            look.snapshotPath?.takeIf { it.isNotBlank() }?.let(::File)?.takeIf { it.isFile }
                         }
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -1397,10 +1641,9 @@ private fun V2ChatMessageItem(
                                         shape = RoundedCornerShape(14.dp)
                                     )
                             ) {
-                                val lookBmp = bmp
-                                if (lookBmp != null) {
-                                    Image(
-                                        bitmap = lookBmp.displayImage(),
+                                if (lookFile != null) {
+                                    AsyncImage(
+                                        model = lookFile,
                                         contentDescription = look.title,
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier.fillMaxSize()
@@ -1788,13 +2031,14 @@ private fun BatchContactSheetReviewCard(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            if (applied && plan.appliedCommitId != null) {
+            val appliedCommitId = plan.appliedCommitId
+            if (appliedCommitId != null) {
                 Surface(
                     shape = RoundedCornerShape(22.dp),
                     color = V2Darkroom.PillFrostStrong,
                     modifier = Modifier
                         .weight(1f)
-                        .clickable { onRevertBatch(plan.appliedCommitId) }
+                        .clickable { onRevertBatch(appliedCommitId) }
                 ) {
                     Text(
                         "↩ 一键整组回退",

@@ -45,24 +45,22 @@ object ExifExporter {
                 else -> make
             }
             val parts = mutableListOf<String>()
-            exif.getAttribute(ExifInterface.TAG_FOCAL_LENGTH)?.let { fl ->
-                val num = fl.substringBefore('/').toDoubleOrNull()
-                val den = fl.substringAfter('/', "1").toDoubleOrNull() ?: 1.0
-                if (num != null && den > 0.0) parts.add("${(num / den).toInt()}mm")
+            exif.getAttributeDouble(ExifInterface.TAG_FOCAL_LENGTH, -1.0).takeIf { it > 0.0 }?.let { fl ->
+                parts.add("${fl.toInt()}mm")
             }
-            exif.getAttribute(ExifInterface.TAG_F_NUMBER)?.toDoubleOrNull()?.let { f ->
+            exif.getAttributeDouble(ExifInterface.TAG_F_NUMBER, -1.0).takeIf { it > 0.0 }?.let { f ->
                 parts.add("f/${String.format(Locale.US, "%.1f", f).removeSuffix(".0")}")
             }
-            exif.getAttribute(ExifInterface.TAG_EXPOSURE_TIME)?.toDoubleOrNull()?.let { et ->
-                if (et > 0.0 && et < 0.5) parts.add("1/${(1.0 / et).toInt()}s")
-                else if (et >= 0.5) parts.add("${String.format(Locale.US, "%.1f", et)}s")
+            exif.getAttributeDouble(ExifInterface.TAG_EXPOSURE_TIME, -1.0).takeIf { it > 0.0 }?.let { et ->
+                if (et < 0.5) parts.add("1/${(1.0 / et).toInt().coerceAtLeast(1)}s")
+                else parts.add("${String.format(Locale.US, "%.1f", et)}s")
             }
             exif.getAttribute(ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY)?.let { iso ->
                 parts.add("ISO $iso")
             }
             val rawDate = exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL)
                 ?: exif.getAttribute(ExifInterface.TAG_DATETIME)
-            val date = if (!rawDate.isNullOrBlank() && rawDate.length >= 10) {
+            val date = if (!rawDate.isNullOrBlank() && Regex("^\\d{4}:\\d{2}:\\d{2}").containsMatchIn(rawDate)) {
                 val yy = rawDate.substring(2, 4)
                 val yyyy = rawDate.substring(0, 4)
                 val mm = rawDate.substring(5, 7)
@@ -236,13 +234,15 @@ object ExifExporter {
     ): Result<Uri> {
         return runCatching {
             val safeFilm = filmName.replace(Regex("[^A-Za-z0-9_\\-]"), "_")
+            val safeBase = baseName.replace(Regex("[^A-Za-z0-9_\\-\\.\\u4e00-\\u9fa5]"), "_").trim(' ', '.').take(80).ifBlank { "photo" }
             val isPng = prefs.exportFormat == ExportFormat.PNG
-            val displayName = "${baseName}_${safeFilm}_${System.currentTimeMillis() % 100000}.${prefs.exportFormat.extension}"
+            val displayName = "${safeBase}_${safeFilm}_${System.currentTimeMillis()}.${prefs.exportFormat.extension}"
             val dateText = extractCaptureDateText(sourceFile, prefs.dateStampFormat)
 
-            if (dateStampEnabled) {
-                drawDateStamp(bitmap, dateText)
-            }
+            // Do not mutate caller's bitmap when stamping date!
+            val workBitmap = if (dateStampEnabled) {
+                bitmap.copy(Bitmap.Config.ARGB_8888, true).also { drawDateStamp(it, dateText) }
+            } else bitmap
 
             val framedBitmap = if (frameStyle != FilmFrameStyle.NONE) {
                 val meta = FrameMetadata(
@@ -258,12 +258,12 @@ object ExifExporter {
                     cropZoom = frameCropZoom,
                     diyFrame = diyFrame
                 )
-                FrameRenderer.applyFrame(context, bitmap, frameStyle, meta)
+                FrameRenderer.applyFrame(context, workBitmap, frameStyle, meta)
             } else {
-                bitmap
+                workBitmap
             }
 
-            val tmpFile = File(context.cacheDir, "export_$displayName")
+            val tmpFile = File.createTempFile("export_", ".${prefs.exportFormat.extension}", context.cacheDir)
             try {
                 if (isPng) {
                     FileOutputStream(tmpFile).use { fos ->

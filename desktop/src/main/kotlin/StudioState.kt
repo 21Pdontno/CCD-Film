@@ -1,20 +1,23 @@
 package com.lx3.mfilm.studio
 
-import com.google.gson.GsonBuilder
 import com.lx3.mfilm.export.ExifExporter
 import com.lx3.mfilm.model.*
 import com.lx3.mfilm.nativebridge.NativeFilmEngine
 import com.lx3.mfilm.nativebridge.PhotoEditor
 import com.lx3.mfilm.platform.*
-import com.lx3.mfilm.settings.FilmRecipe
+import com.lx3.mfilm.settings.AtomicFileIo
+import com.lx3.mfilm.settings.DarkroomJson
+import com.lx3.mfilm.settings.DarkroomPrettyJson
+import com.lx3.mfilm.settings.PhotoCatalogEntry
+import com.lx3.mfilm.settings.PhotoCatalogStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
 import java.awt.Desktop
 import java.io.File
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 import kotlin.coroutines.coroutineContext
 
 /** Stable key per photo across rescans (survives scanGeneration increments). */
@@ -54,41 +57,43 @@ sealed class LibraryFilter {
     }
 }
 
-data class PhotoCatalogEntry(
-    val rating: Int = 0,               // 0..4
-    val excluded: Boolean = false,
-    val group: String = "",
-    val note: String = "",
-    val settings: DevelopSettings? = null,
-    val cube: String? = null
-)
-
+@Serializable
 data class StudioCatalogData(
     val entries: Map<String, PhotoCatalogEntry> = emptyMap(),
     val customGroups: List<String> = emptyList(),
     val lastExportDir: String = outputRoot.absolutePath,
-    val exportFormat: String = "PNG",  // "PNG" or "JPEG"
+    val exportFormat: String = "PNG",
     val jpegQuality: Int = 95,
     val keepFilename: Boolean = true,
     val groupSubFolder: Boolean = false,
     val skipExisting: Boolean = false
 )
 
+/**
+ * Reuses the unified shared [PhotoCatalogStore] (SQLDelight) for per-photo entries,
+ * keeping only lightweight Desktop workspace view preferences in JSON via `kotlinx.serialization`.
+ */
 class StudioCatalogStore(private val file: File = File(dataRoot, "settings/studio_catalog_v1.json")) {
-    private val gson = GsonBuilder().setPrettyPrinting().create()
+    private val sharedStore by lazy { PhotoCatalogStore(desktopContext) }
 
-    fun load(): StudioCatalogData = runCatching {
-        if (!file.isFile) return StudioCatalogData()
-        gson.fromJson(file.readText(Charsets.UTF_8), StudioCatalogData::class.java) ?: StudioCatalogData()
-    }.getOrDefault(StudioCatalogData())
+    fun load(): StudioCatalogData {
+        val jsonMeta = runCatching {
+            if (!file.isFile) null
+            else DarkroomJson.decodeFromString<StudioCatalogData>(file.readText(Charsets.UTF_8))
+        }.getOrNull()
+        val sqlEntries = runCatching { sharedStore.loadAll() }.getOrDefault(emptyMap())
+        val merged = if (sqlEntries.isNotEmpty()) sqlEntries else jsonMeta?.entries.orEmpty()
+        if (sqlEntries.isEmpty() && !jsonMeta?.entries.isNullOrEmpty()) {
+            runCatching { sharedStore.putAll(jsonMeta!!.entries) }
+        }
+        return (jsonMeta ?: StudioCatalogData()).copy(entries = merged)
+    }
 
     @Synchronized
     fun save(data: StudioCatalogData) {
+        runCatching { sharedStore.putAll(data.entries) }
         runCatching {
-            file.parentFile?.mkdirs()
-            val tmp = File(file.parentFile, file.name + ".tmp")
-            tmp.writeText(gson.toJson(data), Charsets.UTF_8)
-            Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            AtomicFileIo.writeText(file, DarkroomPrettyJson.encodeToString(data.copy(entries = emptyMap())))
         }
     }
 }
@@ -279,9 +284,9 @@ suspend fun runStudioBatchExport(
                     } ?: return@runCatching false
 
                     val meta = ExifExporter.extractAllMeta(srcFile, dateStampFormat)
-                    if (settings.dateStampEnabled) ExifExporter.drawDateStamp(outBmp, meta.dateText)
+                    val stamped = if (settings.dateStampEnabled) outBmp.copy(argbConfig, true).also { ExifExporter.drawDateStamp(it, meta.dateText) } else outBmp
                     val framed = com.lx3.mfilm.export.FrameRenderer.applyFrame(
-                        desktopContext, outBmp, settings.frameStyle,
+                        desktopContext, stamped, settings.frameStyle,
                         com.lx3.mfilm.export.FrameMetadata(
                             cameraModel = meta.cameraModel,
                             exifSummary = meta.exifSummary,
@@ -295,11 +300,16 @@ suspend fun runStudioBatchExport(
                             diyFrame = settings.diyFrame
                         )
                     )
-                    val tag = if (options.writeFilmTag) stock.displayName else ""
-                    if (options.format == ExportFormat.PNG) {
-                        ExifExporter.writePng(framed, dst, tag)
-                    } else {
-                        ExifExporter.writeJpegWithExif(framed, srcFile, dst, options.jpegQuality, options.exportExif, tag)
+                    try {
+                        val tag = if (options.writeFilmTag) stock.displayName else ""
+                        if (options.format == ExportFormat.PNG) {
+                            ExifExporter.writePng(framed, dst, tag)
+                        } else {
+                            ExifExporter.writeJpegWithExif(framed, srcFile, dst, options.jpegQuality, options.exportExif, tag)
+                        }
+                    } finally {
+                        if (framed !== stamped && framed !== outBmp) framed.recycle()
+                        if (stamped !== outBmp) stamped.recycle()
                     }
                     true
                 } finally {

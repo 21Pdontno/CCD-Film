@@ -145,14 +145,14 @@ fun main() = runBlocking {
                 val m = PhotoAnalyzer.analyzeBitmap("u", "umbrella_orig.jpg", 0L, srcBmp)
                 return "文件: umbrella_orig.jpg (${srcBmp.width}x${srcBmp.height}), avgLuma=${"%.2f".format(m.avgLuma)}, warmCast=${"%+.2f".format(m.colorCastWarm)}, 人脸=0, 当前胶片=sf_portra400"
             }
-            override suspend fun applyPhotoAdjustments(args: com.google.gson.JsonObject): Pair<String, Boolean> {
+            override suspend fun applyPhotoAdjustments(args: kotlinx.serialization.json.JsonObject): Pair<String, Boolean> {
                 val (patched, notes) = DarkroomChatAgent.patchSettingsFromJson(liveSettings, args, BuiltinFilmStocks)
                 liveSettings = patched
                 return (if (notes.isEmpty()) "无改动" else notes.joinToString(" · ")) to true
             }
             override suspend fun undoOrReset(action: String, targetRef: String?) = "已重置"
             override suspend fun saveCurrentAsRecipe(name: String) = "已保存配方「$name」"
-            override suspend fun runProjectBatchAction(action: String, rating: Int?, burgundyCollage: Boolean, styleArgs: com.google.gson.JsonObject) = "已执行 $action"
+            override suspend fun runProjectBatchAction(action: String, rating: Int?, burgundyCollage: Boolean, styleArgs: kotlinx.serialization.json.JsonObject) = "已执行 $action"
         }
 
         val turn = DarkroomChatAgent.runAgentTurn(

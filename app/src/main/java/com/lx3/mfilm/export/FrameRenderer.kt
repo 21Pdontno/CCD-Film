@@ -13,7 +13,12 @@ import com.lx3.mfilm.model.DiyFrameAspect
 import com.lx3.mfilm.model.DiyFrameBackdrop
 import com.lx3.mfilm.model.DiyFrameConfig
 import com.lx3.mfilm.model.FilmFrameStyle
-import org.json.JSONObject
+import com.lx3.mfilm.settings.AtomicFileIo
+import com.lx3.mfilm.settings.DarkroomJson
+import com.lx3.mfilm.settings.optDouble
+import com.lx3.mfilm.settings.optStr
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.min
@@ -44,33 +49,34 @@ private data class ScannedFrameAsset(
 
 object FrameRenderer {
 
-    private val assetCache = ConcurrentHashMap<String, ScannedFrameAsset>()
+    private val assetCache = object : android.util.LruCache<String, ScannedFrameAsset>(8) {}
     @Volatile
-    private var metaJson: JSONObject? = null
+    private var metaJson: JsonObject? = null
 
-    private fun loadMeta(context: Context): JSONObject? {
+    private fun loadMeta(context: Context): JsonObject? {
         metaJson?.let { return it }
         return runCatching {
             val text = context.assets.open("frames/frames_meta.json").bufferedReader().use { it.readText() }
-            JSONObject(text).also { metaJson = it }
+            DarkroomJson.parseToJsonElement(text).jsonObject.also { metaJson = it }
         }.getOrNull()
     }
 
     private fun loadScannedAsset(context: Context, assetName: String): ScannedFrameAsset? {
-        assetCache[assetName]?.let { return it }
-        val meta = loadMeta(context)?.optJSONObject(assetName) ?: return null
+        assetCache.get(assetName)?.let { return it }
+        val meta = loadMeta(context)?.get(assetName) as? JsonObject ?: return null
+        val fileName = meta.optStr("file") ?: "$assetName.webp"
         val bmp = runCatching {
-            context.assets.open("frames/" + meta.optString("file", "$assetName.webp")).use { BitmapFactory.decodeStream(it) }
+            context.assets.open("frames/$fileName").use { BitmapFactory.decodeStream(it) }
         }.getOrNull() ?: return null
 
         val asset = ScannedFrameAsset(
             overlay = bmp,
-            left = meta.optDouble("left", 0.08).toFloat(),
-            top = meta.optDouble("top", 0.08).toFloat(),
-            right = meta.optDouble("right", 0.92).toFloat(),
-            bottom = meta.optDouble("bottom", 0.80).toFloat()
+            left = (meta.optDouble("left") ?: 0.08).toFloat(),
+            top = (meta.optDouble("top") ?: 0.08).toFloat(),
+            right = (meta.optDouble("right") ?: 0.92).toFloat(),
+            bottom = (meta.optDouble("bottom") ?: 0.80).toFloat()
         )
-        assetCache[assetName] = asset
+        assetCache.put(assetName, asset)
         return asset
     }
 
@@ -107,7 +113,7 @@ object FrameRenderer {
             FilmFrameStyle.FILM_120_6X6 -> renderFilm120(src, meta)
             FilmFrameStyle.DARKROOM_FILED -> renderDarkroomFiled(src, meta)
             FilmFrameStyle.BLUR_GLASS -> renderDiyFrame(
-                src, meta.copy(
+                context, src, meta.copy(
                     diyFrame = DiyFrameConfig(
                         backdrop = DiyFrameBackdrop.BLUR_PHOTO,
                         aspect = DiyFrameAspect.ORIGINAL,
@@ -118,7 +124,7 @@ object FrameRenderer {
                     )
                 )
             )
-            FilmFrameStyle.DIY_CUSTOM -> renderDiyFrame(src, meta)
+            FilmFrameStyle.DIY_CUSTOM -> renderDiyFrame(context, src, meta)
         }
     }
 
@@ -520,34 +526,47 @@ object FrameRenderer {
         }
     }
 
-    private fun renderDiyFrame(src: Bitmap, meta: FrameMetadata): Bitmap {
+    private fun decodeBoundedOverlay(file: File, maxSide: Int = 3600): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        var sample = 1
+        while (maxOf(bounds.outWidth, bounds.outHeight) / sample > maxSide) sample *= 2
+        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+        return runCatching { BitmapFactory.decodeFile(file.absolutePath, opts) }.getOrNull()
+    }
+
+    private fun renderDiyFrame(context: Context, src: Bitmap, meta: FrameMetadata): Bitmap {
         val cfg = meta.diyFrame
-        // Custom user-imported transparent PNG frame mode
-        val pngPath = cfg.customPngPath
-        if (!pngPath.isNullOrBlank() && File(pngPath).isFile) {
-            val ov = runCatching { BitmapFactory.decodeFile(pngPath) }.getOrNull()
+        // Custom user-imported transparent PNG frame mode (containment-checked + bounded decode + try/finally recycle)
+        val safeFile = AtomicFileIo.safeCustomPngFile(context.filesDir, cfg.customPngPath)
+        if (safeFile != null) {
+            val ov = decodeBoundedOverlay(safeFile)
             if (ov != null) {
-                val win = detectTransparentWindow(ov)
-                val winFracW = (win[2] - win[0]).coerceAtLeast(0.2f)
-                val targetWinW = src.width.toFloat().coerceAtMost(3200f)
-                val scale = (targetWinW / (ov.width * winFracW)).coerceIn(0.45f, 3.2f)
-                var outW = (ov.width * scale).roundToInt().coerceAtLeast(600)
-                var outH = (ov.height * scale).roundToInt().coerceAtLeast(600)
-                val maxSide = maxOf(outW, outH)
-                if (maxSide > 4200) {
-                    val down = 4200f / maxSide
-                    outW = (outW * down).roundToInt()
-                    outH = (outH * down).roundToInt()
+                try {
+                    val win = detectTransparentWindow(ov)
+                    val winFracW = (win[2] - win[0]).coerceAtLeast(0.2f)
+                    val targetWinW = src.width.toFloat().coerceAtMost(3200f)
+                    val scale = (targetWinW / (ov.width * winFracW)).coerceIn(0.45f, 3.2f)
+                    var outW = (ov.width * scale).roundToInt().coerceAtLeast(600)
+                    var outH = (ov.height * scale).roundToInt().coerceAtLeast(600)
+                    val maxSide = maxOf(outW, outH)
+                    if (maxSide > 4200) {
+                        val down = 4200f / maxSide
+                        outW = (outW * down).roundToInt()
+                        outH = (outH * down).roundToInt()
+                    }
+                    val out = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+                    val c = Canvas(out)
+                    c.drawColor(Color.rgb(245, 242, 236))
+                    val dstRect = RectF(win[0] * outW - 2f, win[1] * outH - 2f, win[2] * outW + 2f, win[3] * outH + 2f)
+                    val srcRect = computePannedCropRect(src.width, src.height, dstRect.width(), dstRect.height(), meta.cropOffsetX, meta.cropOffsetY, meta.cropZoom)
+                    c.drawBitmap(src, srcRect, dstRect, Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
+                    c.drawBitmap(ov, null, RectF(0f, 0f, outW.toFloat(), outH.toFloat()), Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
+                    return out
+                } finally {
+                    ov.recycle()
                 }
-                val out = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
-                val c = Canvas(out)
-                c.drawColor(Color.rgb(245, 242, 236))
-                val dstRect = RectF(win[0] * outW - 2f, win[1] * outH - 2f, win[2] * outW + 2f, win[3] * outH + 2f)
-                val srcRect = computePannedCropRect(src.width, src.height, dstRect.width(), dstRect.height(), meta.cropOffsetX, meta.cropOffsetY, meta.cropZoom)
-                c.drawBitmap(src, srcRect, dstRect, Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
-                c.drawBitmap(ov, null, RectF(0f, 0f, outW.toFloat(), outH.toFloat()), Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
-                ov.recycle()
-                return out
             }
         }
 

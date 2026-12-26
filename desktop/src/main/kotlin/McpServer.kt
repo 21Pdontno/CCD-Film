@@ -1,4 +1,14 @@
 import com.google.gson.*
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.okhttp.OkHttp
+import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.request.get
+import io.ktor.client.request.header
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
+import io.ktor.http.contentType
 import io.modelcontextprotocol.kotlin.sdk.*
 import io.modelcontextprotocol.kotlin.sdk.server.Server
 import io.modelcontextprotocol.kotlin.sdk.server.ServerOptions
@@ -8,9 +18,12 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.io.asSink
 import kotlinx.io.asSource
 import kotlinx.io.buffered
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json as KxJson
 import kotlinx.serialization.json.JsonObject as KxJsonObject
 import kotlinx.serialization.json.jsonObject
+import com.lx3.mfilm.ai.DarkroomToolCore
+import com.lx3.mfilm.ai.DarkroomWidgetType
 import com.lx3.mfilm.export.ExifExporter
 import com.lx3.mfilm.export.FrameMetadata
 import com.lx3.mfilm.export.FrameRenderer
@@ -19,11 +32,12 @@ import com.lx3.mfilm.nativebridge.NativeFilmEngine
 import com.lx3.mfilm.nativebridge.PhotoEditor
 import com.lx3.mfilm.platform.*
 import com.lx3.mfilm.settings.AppSettingsRepository
+import com.lx3.mfilm.settings.DarkroomJson
+import com.lx3.mfilm.settings.DevelopParameterRegistry
 import com.lx3.mfilm.settings.FilmRecipe
 import com.lx3.mfilm.settings.RecipeStore
 import com.lx3.mfilm.usb.CameraUsbManager
 import com.lx3.mfilm.video.VideoProcessor
-import kotlinx.coroutines.runBlocking
 import java.io.*
 import java.nio.file.*
 import java.nio.file.attribute.BasicFileAttributes
@@ -36,12 +50,21 @@ import java.util.concurrent.atomic.AtomicInteger
 import javax.imageio.ImageIO
 import kotlin.math.roundToInt
 
-private const val MCP_PROTOCOL_VERSION = "2024-11-05"
 private const val MCP_SERVER_NAME = "ccd-film-mcp"
 private const val MCP_SERVER_VERSION = "1.0.0"
 
 private val gson: Gson = GsonBuilder().serializeNulls().disableHtmlEscaping().create()
 private val prettyGson: Gson = GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create()
+private val liveBridgeHttpClient: HttpClient by lazy {
+    HttpClient(OkHttp) {
+        followRedirects = false
+        install(HttpTimeout) {
+            connectTimeoutMillis = 2_000
+            requestTimeoutMillis = 8_000
+            socketTimeoutMillis = 8_000
+        }
+    }
+}
 
 private val SERVER_INSTRUCTIONS = """
 CCD-Film Desktop MCP Server — 离线胶片显影与批量暗房操控引擎。
@@ -49,7 +72,7 @@ CCD-Film Desktop MCP Server — 离线胶片显影与批量暗房操控引擎。
 核心渲染管线（严格顺序）：
 1. 解码：RAW（LibRaw 0.22.3，16-bit 线性空间，支持 ARW/CR2/CR3/NEF/RW2/DNG/RAF/ORF/PEF 等）或位图（JPG/PNG/HEIC/AVIF/WebP/TIFF/BMP）。同名同目录 RAW+JPG 自动配对，首选解码失败自动回退另一份。
 2. 线性源图准备（PhotoEditor.nativePrepare）：裁切构图（ratio/zoom/x/y）→ 人像微调（smooth/slim/jawTrim/waist）→ 彩色降噪（chromaNoise）→ 基础影调（brightness/brilliance/contrast/highlights/shadows/whites/blacks/clarity/fade/saturation/vibrance）→ 锐化（sharpness）。
-3. 胶片/CCD 显影（NativeFilmEngine.render）：32 款内置胶片（index 0..31）、11 款物理 CCD 机型模拟（index 32..42，含徕卡 M9）或自定义 .cube 3D-LUT（index -1 + cubeHash）→ exposureEv(-4..4)、warmth(-1..1)、tint(-1..1)、pushStops(-1..3)、bwFilter、halation、bloom、grain、vignette、printPaper。
+3. 胶片/CCD 显影（NativeFilmEngine.render）：32 款内置胶片（index 0..31）、11 款物理 CCD 机型模拟（index 32..42，含徕卡 M9）或自定义 .cube 3D-LUT（index -1 + cubeHash）→ exposureEv(-4..4)、warmth(-1..1)、tint(-1..1)、pushStops(-2..3)、bwFilter、halation(0..3)、bloom(0..3)、grain(0..3)、vignette(0..3)、6色HSL、5款物理漏光、printPaper。
 4. 后期封装：日期印（dateStampEnabled）→ 边框渲染（13 种预设或 DIY/PNG 镂空边框）→ 导出 JPEG（保留 EXIF/胶片标记）或无损 PNG（`format: "png"`）。
 
 安全准则：
@@ -187,7 +210,7 @@ fun runMcpServer(args: Array<String>) {
     }
     server.addPrompt(
         name = "portrait_retouch_guide",
-        description = "人像磨皮 / 瘦脸（GPUPixel curveWarp）/ 收下颌安全阈值与对比验收指南。"
+        description = "人像磨皮 / 瘦脸（原生曲线形变）/ 收下颌安全阈值与对比验收指南。"
     ) {
         GetPromptResult(
             description = "自然人像微调指南",
@@ -198,7 +221,7 @@ fun runMcpServer(args: Array<String>) {
                         """
                         人像微调必须先调用 `inspect_photo(path, detectFaces=true)` 确认人脸数量（最多支持 16 张脸）。
                         推荐自然起步值：
-                        - `slim`（瘦脸，GPUPixel curveWarp）：0.15–0.25（超过 0.55 可能产生背景轻微弯曲）
+                        - `slim`（自然瘦脸，原生轮廓曲线形变）：0.15–0.25（超过 0.55 可能产生背景轻微弯曲）
                         - `jawTrim`（收下颌）：0.08–0.18
                         - `smooth`（OpenCV 双边磨皮，自动避开眼带）：0.15–0.35
                         - `clarity`（中频反差）：人像慎用过高，建议 -0.10..+0.15
@@ -281,19 +304,6 @@ private fun JsonObject.toKxJsonObject(): KxJsonObject =
 
 private class ResourceNotFoundException(msg: String) : RuntimeException(msg)
 
-private fun handleInitialize(): JsonObject = JsonObject().apply {
-    addProperty("protocolVersion", MCP_PROTOCOL_VERSION)
-    add("capabilities", JsonObject().apply {
-        add("tools", JsonObject().apply { addProperty("listChanged", false) })
-        add("resources", JsonObject().apply { addProperty("listChanged", false) })
-    })
-    add("serverInfo", JsonObject().apply {
-        addProperty("name", MCP_SERVER_NAME)
-        addProperty("version", MCP_SERVER_VERSION)
-    })
-    addProperty("instructions", SERVER_INSTRUCTIONS)
-}
-
 private fun handleResourcesList(): JsonObject = JsonObject().apply {
     val arr = JsonArray()
     fun addRes(uri: String, name: String, desc: String, mime: String) {
@@ -344,9 +354,9 @@ private fun buildPlaybookMarkdown(): String = """
 
 ## 1. 底层开源架构（真实管线顺序）
 1. **解码层**：LibRaw 0.22.3（RAW 16-bit 线性空间，支持 ARW/CR2/CR3/NEF/RW2/DNG/RAF/ORF/PEF 等）+ TwelveMonkeys ImageIO 3.15.3（JPEG/WebP/TIFF/PNG/BMP）+ `pillow-heif`（仅 HEIC/AVIF 兜底）。
-2. **几何与人像层**：GPUPixel `curveWarp`（Apache-2.0，瘦脸/收下颌，最多 16 张脸）+ 局部收腰 + 裁切。
+2. **几何与人像层**：原生曲线人像形变（瘦脸/收下颌，最多 16 张脸）+ 局部收腰 + 裁切。
 3. **线性影调层**：`brightness`、`brilliance`、`contrast`、`highlights`（负值回收 RAW 线性过曝余量）、`shadows`、`whites`、`blacks`、`fade`、`vibrance`、`saturation`。
-4. **胶片/CCD 显影层**：`smol-cube`（MIT/Unlicense）解析 `.cube` 3D-LUT + 32 款内置 Cineon 33³ 胶片 LUT + 10 款物理 CCD 传感器模型（3×3 CCM / FWC 溢出 / 拖影 / 电子彩噪 / ISP 锐化）+ `exposureEv`/`warmth`/`tint`/`pushStops`/`bwFilter`/`halation`/`bloom`/`grain`/`vignette`/`printPaper`。
+4. **胶片/CCD 显影层**：`smol-cube`（MIT/Unlicense）解析 `.cube` 3D-LUT + 32 款内置 Cineon 33³ 胶片 LUT + 11 款物理 CCD 传感器模型（3×3 CCM / FWC 溢出 / 拖影 / 电子彩噪 / ISP 锐化）+ `exposureEv`/`warmth`/`tint`/`pushStops`/`bwFilter`/`halation`/`bloom`/`grain`/`vignette`/6色HSL/5款漏光/`printPaper`。
 5. **OpenCV 空间滤波层**：`YCrCb` + `bilateralFilter` 彩色降噪、双边磨皮（自动保护眼带）、`GaussianBlur` 清晰度与锐化。
 6. **封装导出层**：日期印 + 13 款预设/DIY 边框 + Apache Commons Imaging 1.0.0-alpha6 无损写入 EXIF 与胶片标签。
 7. **共享存储层**：Jetpack DataStore Multiplatform（`Data/settings/*.preferences_pb`），与桌面 GUI 实时互通。
@@ -399,9 +409,9 @@ private fun buildArchitectureMarkdown(): String = """
    - 基础影调：`brightness` (-1..1)、`brilliance` (-1..1 光感)、`contrast` (-1..1)、`highlights` (-1..1 高光，负值回收 RAW 过曝余量)、`shadows` (-1..1 阴影)、`whites` (-1..1 白色色阶)、`blacks` (-1..1 黑色色阶)、`clarity` (-1..1 中频清晰度)、`fade` (0..1 胶片褪色抬黑)、`vibrance` (-1..1 自然饱和度)、`saturation` (-1..1 饱和度)
    - 细节锐化：`sharpness` (0..1)
 3. **胶片显影 (`NativeFilmEngine.render`)**：
-   - 胶卷/CCD：`filmIndex` (0..31 内置胶片，32..41 物理 CCD 机型，或 `-1` 搭配 `cubeHash` 使用导入的 `.cube` 3D-LUT)
-   - 暗房参数：`intensity` (0..1)、`exposureEv` (-4..4)、`warmth` (-1..1)、`tint` (-1..1)、`pushStops` (-1..3)、`bwFilter` (`NONE|YELLOW|ORANGE|RED|GREEN`)
-   - 光学与相纸：`halationScale` (0..2.5)、`halationThreshold` (-0.35..0.35)、`bloomScale` (0..1.5)、`grainScale` (0..2.2)、`grainSize` (0.5..2.0)、`vignetteScale` (0..2.0)、`printPaper` (10 款相纸枚举名)
+   - 胶卷/CCD：`filmIndex` (0..31 内置胶片，32..42 物理 CCD 机型，或 `-1` 搭配 `cubeHash` 使用导入的 `.cube` 3D-LUT)
+   - 暗房参数：`intensity` (0..1)、`exposureEv` (-4..4)、`warmth` (-1..1)、`tint` (-1..1)、`pushStops` (-2..3)、`bwFilter` (`NONE|YELLOW|ORANGE|RED|GREEN`)
+   - 光学与相纸：`halationScale` (0..3.0)、`halationThreshold` (-0.60..0.60)、`bloomScale` (0..3.0)、`grainScale` (0..3.0)、`grainSize` (0.5..3.0)、`vignetteScale` (0..3.0)、6色HSL、5款物理漏光、`printPaper` (10 款相纸枚举名)
 4. **封装与导出**：
    - 日期印：`dateStampEnabled` (bool)
    - 边框：`frameStyle` (13 款枚举名) + `diyFrame` + `frameCropX/Y/Zoom`
@@ -497,20 +507,22 @@ private fun buildPreferencesJson(): JsonObject {
 
 private fun settingsSchema(): JsonObject = objSchema(
     mapOf(
-        "filmIndex" to prop("integer", "胶片/CCD 编号：0..31 内置胶片，32..41 物理 CCD 机型，-1 表示自定义 .cube LUT"),
+        "filmIndex" to prop("integer", "胶片/CCD 编号：0..31 内置胶片，32..42 物理 CCD 机型，-1 表示自定义 .cube LUT"),
         "filmKey" to prop("string", "可选：按胶片 key/名称匹配（如 sf_portra400、classic_neg、cinestill800t）"),
         "intensity" to numProp("胶片强度 0..1，默认 1.0"),
         "exposureEv" to numProp("曝光 EV -4..+4，默认 0"),
         "warmth" to numProp("色温 -1..1（负冷正暖），默认 0"),
         "tint" to numProp("色调 青/品 -1..1，默认 0"),
-        "pushStops" to numProp("迫冲档位 -1..3，默认 0"),
+        "pushStops" to numProp("迫冲档位 -2..3，默认 0"),
         "bwFilter" to prop("string", "黑白滤镜：NONE|YELLOW|ORANGE|RED|GREEN"),
-        "halationScale" to numProp("高光红晕 0..2.5，默认 1.0"),
-        "halationThreshold" to numProp("红晕阈值 -0.35..0.35，默认 0"),
-        "bloomScale" to numProp("高光柔光 0..1.5，默认 0"),
-        "grainScale" to numProp("银盐颗粒 0..2.2，默认 1.0"),
-        "grainSize" to numProp("颗粒大小 0.5..2.0，默认 1.0"),
-        "vignetteScale" to numProp("镜头暗角 0..2.0，默认 1.0"),
+        "halationScale" to numProp("高光红晕 0..3.0，默认 1.0"),
+        "halationThreshold" to numProp("红晕阈值 -0.60..0.60，默认 0"),
+        "bloomScale" to numProp("高光柔光 0..3.0，默认 0"),
+        "grainScale" to numProp("银盐颗粒 0..3.0，默认 1.0"),
+        "grainSize" to numProp("颗粒大小 0.5..3.0，默认 1.0"),
+        "vignetteScale" to numProp("镜头暗角 0..3.0，默认 1.0"),
+        "lightLeakStyle" to prop("string", "漏光样式：NONE|WARM_EDGE|AMBER_BOTTOM|SUNSET_FLARE|MAGENTA_BURN|SOFT_HAZE"),
+        "lightLeakStrength" to numProp("漏光强度 0..1，默认 0"),
         "printPaper" to prop("string", "相纸枚举名，如 STANDARD/KODAK_PORTRA_ENDURA/FUJI_DEEP_MATTE/CINE_2383 等"),
         "frameStyle" to prop("string", "边框枚举名，如 NONE/GALLERY_EXIF/POLAROID_600/FILM_120_6X6/DIY_CUSTOM 等"),
         "dateStampEnabled" to prop("boolean", "是否打印石英日期印"),
@@ -578,7 +590,7 @@ private fun handleToolsList(): JsonObject {
     )
     addTool(
         "list_catalog",
-        "列出所有可用的内置胶片（32款）与物理 CCD 机型（10款，category='CCD'）、暗房相纸（10款）、边框样式（13款）、DIY选项与黑白滤镜。",
+        "列出所有可用的 ${DarkroomToolCore.catalogHeadline()} 及黑白滤镜（实时与 App 内置 AI 同步）。",
         objSchema(mapOf(
             "category" to prop("string", "可选：ALL|NEGATIVE|CINEMA|SLIDE|BW"),
             "sceneTag" to prop("string", "可选：#人像|#日系|#复古|#街拍|#夜景|#风光|#纪实|#静物|#创意"),
@@ -702,6 +714,65 @@ private fun handleToolsList(): JsonObject {
             "cinema24fps" to prop("boolean", "是否转换为 24fps 电影感，默认 false")
         ), required = listOf("path"))
     )
+    addTool(
+        "live_get_state",
+        "读取桌面版 GUI 当前实时打开的照片、参数、已锁定维度、项目长期记忆档案与版本轨状态（需桌面 GUI 正在运行）。",
+        objSchema(emptyMap())
+    )
+    addTool(
+        "live_adjust_photo",
+        "直接操控桌面版 GUI 屏幕上正在打开的那张图实时显影，并记录为 AI 版本节点（自动尊重用户参数锁与人脸变形护栏）。",
+        objSchema(mapOf(
+            "commitLabel" to prop("string", "简短版本名（2-8字）"),
+            "filmKey" to prop("string", "胶片或老 CCD key"),
+            "exposureEv" to numProp("曝光补偿 -4..4"),
+            "warmth" to numProp("色温 -1..1"),
+            "tint" to numProp("色调 -1..1"),
+            "highlights" to numProp("高光 -1..1"),
+            "shadows" to numProp("阴影 -1..1"),
+            "contrast" to numProp("对比度 -1..1"),
+            "fade" to numProp("褪色 0..1"),
+            "grainScale" to numProp("颗粒 0..2.2"),
+            "frameStyle" to prop("string", "边框枚举名"),
+            "printPaper" to prop("string", "相纸枚举名"),
+            "lightLeakStyle" to prop("string", "漏光枚举名"),
+            "lightLeakStrength" to numProp("漏光强度 0..1"),
+            "hslBand" to prop("string", "RED|ORANGE|YELLOW|GREEN|BLUE|PURPLE"),
+            "hslHue" to numProp("-1..1"),
+            "hslSat" to numProp("-1..1"),
+            "hslLum" to numProp("-1..1")
+        ))
+    )
+    addTool(
+        "live_pop_widgets",
+        "在桌面版 GUI 右侧协作面板中弹出指定原生交互控件，供摄影师亲手拖拽微调并与主画布实时同步。",
+        objSchema(mapOf(
+            "widgets" to JsonObject().apply {
+                addProperty("type", "array")
+                addProperty("description", "可选：" + DarkroomWidgetType.entries.joinToString("|") { it.name })
+                add("items", JsonObject().apply { addProperty("type", "string") })
+            }
+        ), required = listOf("widgets"))
+    )
+    addTool(
+        "live_update_memory",
+        "更新桌面版当前项目的长期美学记忆档案（主题基调、偏好胶卷、明确忌口、备忘、待办）。",
+        objSchema(mapOf(
+            "theme" to prop("string", "项目主题基调"),
+            "preferredFilms" to JsonObject().apply { addProperty("type", "array"); add("items", JsonObject().apply { addProperty("type", "string") }) },
+            "dislikes" to JsonObject().apply { addProperty("type", "array"); add("items", JsonObject().apply { addProperty("type", "string") }) },
+            "notes" to prop("string", "长期备忘"),
+            "todoItems" to JsonObject().apply { addProperty("type", "array"); add("items", JsonObject().apply { addProperty("type", "string") }) }
+        ))
+    )
+    addTool(
+        "live_checkout_commit",
+        "操作桌面版当前照片的双标版本轨：仅回退 AI 改动（revert_ai）、撤销上一步（undo）或切换到指定版本节点（checkout）。",
+        objSchema(mapOf(
+            "action" to prop("string", "revert_ai | undo | checkout"),
+            "commitId" to prop("string", "当 action=checkout 时必填版本 id")
+        ), required = listOf("action"))
+    )
 
     return JsonObject().apply { add("tools", tools) }
 }
@@ -784,6 +855,11 @@ private fun handleToolsCall(params: JsonObject): JsonObject {
             "batch_job_status" -> textResult(toolBatchJobStatus(args))
             "batch_job_cancel" -> textResult(toolBatchJobCancel(args))
             "export_video" -> textResult(toolExportVideo(args))
+            "live_get_state" -> textResult(callLiveBridge("/state", null))
+            "live_adjust_photo" -> textResult(callLiveBridge("/adjust", args))
+            "live_pop_widgets" -> textResult(callLiveBridge("/widgets", args))
+            "live_update_memory" -> textResult(callLiveBridge("/memory", args))
+            "live_checkout_commit" -> textResult(callLiveBridge("/checkout", args))
             else -> errorResult("Unknown tool: $name")
         }
     } catch (t: Throwable) {
@@ -978,9 +1054,11 @@ private fun toolSaveRecipe(args: JsonObject): JsonObject {
         BuiltinFilmStocks.firstOrNull { it.index == finalSettings.filmIndex }?.displayName
     }
 
-    if (existing != null) store.delete(existing.id)
-    store.save(name, finalSettings, if (finalSettings.filmIndex == -1) cubeHash else null, filmName)
-    val saved = store.list().first { it.name.equals(name, true) }
+    val saved = if (overwrite) {
+        store.saveOrOverwrite(name, finalSettings, if (finalSettings.filmIndex == -1) cubeHash else null, filmName)
+    } else {
+        store.save(name, finalSettings, if (finalSettings.filmIndex == -1) cubeHash else null, filmName)
+    }
     return recipeToJson(saved)
 }
 
@@ -1112,6 +1190,7 @@ private fun toolBatchImportCopy(args: JsonObject): JsonObject {
     val srcDir = File(requireString(args, "sourceDir")).canonicalFile
     val dstDir = File(requireString(args, "destDir")).canonicalFile
     require(srcDir.isDirectory) { "源目录不存在：$srcDir" }
+    require(!isCameraProtectedPath(dstDir)) { "安全限制：目标目录不能位于相机只读目录（DCIM/AVCHD/PRIVATE）" }
     require(!dstDir.toPath().startsWith(srcDir.toPath())) { "安全限制：目标目录不能位于只读源目录内部" }
     dstDir.mkdirs()
 
@@ -1295,6 +1374,17 @@ private fun executeExportPlan(plan: ExportPlan, job: BatchJob?): JsonObject {
                 results.add(JsonObject().apply {
                     addProperty("baseName", g.baseName)
                     addProperty("status", "skipped")
+                    addProperty("outputPath", dst.absolutePath)
+                })
+                continue
+            } else {
+                failCount++
+                job?.failed?.incrementAndGet()
+                job?.done?.incrementAndGet()
+                results.add(JsonObject().apply {
+                    addProperty("baseName", g.baseName)
+                    addProperty("status", "failed")
+                    addProperty("error", "目标文件已存在且 overwrite=false: ${dst.name}")
                     addProperty("outputPath", dst.absolutePath)
                 })
                 continue
@@ -1525,46 +1615,44 @@ private fun encodeJpeg(bmp: Bitmap, sourceFile: File, dst: File, quality: Int, k
 }
 
 private fun applySettingsOverrides(base: DevelopSettings, obj: JsonObject?): DevelopSettings {
-    if (obj == null) return base
-    var s = base
+    if (obj == null) return DevelopParameterRegistry.sanitize(base)
+    // Validate strict filmKey / filmIndex / enums before delegating to the single DevelopParameterRegistry truth source.
     obj.getStringOrNull("filmKey")?.let { key ->
-        val found = BuiltinFilmStocks.firstOrNull {
+        BuiltinFilmStocks.firstOrNull {
             it.key.equals(key, true) || it.displayName.equals(key, true) || it.shortName.equals(key, true)
         } ?: throw IllegalArgumentException("未找到胶片：$key")
-        s = s.copy(filmIndex = found.index)
     }
     obj.getIntOrNull("filmIndex")?.let { idx ->
         require(idx == -1 || idx in 0 until BuiltinFilmStocks.size) { "filmIndex 须为 -1 或 0..${BuiltinFilmStocks.size - 1}" }
-        s = s.copy(filmIndex = idx)
     }
-    obj.getFloatOrNull("intensity")?.let { s = s.copy(intensity = it.coerceIn(0f, 1f)) }
-    obj.getFloatOrNull("exposureEv")?.let { s = s.copy(exposureEv = it.coerceIn(-4f, 4f)) }
-    obj.getFloatOrNull("warmth")?.let { s = s.copy(warmth = it.coerceIn(-1f, 1f)) }
-    obj.getFloatOrNull("tint")?.let { s = s.copy(tint = it.coerceIn(-1f, 1f)) }
-    obj.getFloatOrNull("pushStops")?.let { s = s.copy(pushStops = it.coerceIn(-1f, 3f)) }
-    obj.getStringOrNull("bwFilter")?.let { name ->
-        s = s.copy(bwFilter = enumByName(name, "bwFilter"))
+    obj.getStringOrNull("bwFilter")?.let { enumByName<BwColorFilter>(it, "bwFilter") }
+    obj.getStringOrNull("printPaper")?.let { enumByName<PrintPaperProfile>(it, "printPaper") }
+    obj.getStringOrNull("frameStyle")?.let { enumByName<FilmFrameStyle>(it, "frameStyle") }
+    obj.getStringOrNull("lightLeakStyle")?.let { enumByName<LightLeakStyle>(it, "lightLeakStyle") }
+
+    // Flatten optional nested `adjustments` into a single kotlinx JsonObject so DevelopParameterRegistry handles ALL scalar clamping & isFinite() checks.
+    val mergedRaw = obj.deepCopy()
+    obj.getAsJsonObject("adjustments")?.entrySet()?.forEach { (k, v) ->
+        if (!mergedRaw.has(k)) mergedRaw.add(k, v)
     }
-    obj.getFloatOrNull("halationScale")?.let { s = s.copy(halationScale = it.coerceIn(0f, 2.5f)) }
-    obj.getFloatOrNull("halationThreshold")?.let { s = s.copy(halationThreshold = it.coerceIn(-0.35f, 0.35f)) }
-    obj.getFloatOrNull("bloomScale")?.let { s = s.copy(bloomScale = it.coerceIn(0f, 1.5f)) }
-    obj.getFloatOrNull("grainScale")?.let { s = s.copy(grainScale = it.coerceIn(0f, 2.2f)) }
-    obj.getFloatOrNull("grainSize")?.let { s = s.copy(grainSize = it.coerceIn(0.5f, 2.0f)) }
-    obj.getFloatOrNull("vignetteScale")?.let { s = s.copy(vignetteScale = it.coerceIn(0f, 2.0f)) }
-    obj.getStringOrNull("printPaper")?.let { name ->
-        s = s.copy(printPaper = enumByName(name, "printPaper"))
-    }
-    obj.getStringOrNull("frameStyle")?.let { name ->
-        s = s.copy(frameStyle = enumByName(name, "frameStyle"))
-    }
-    obj.getBoolOrNull("dateStampEnabled")?.let { s = s.copy(dateStampEnabled = it) }
+    val kxObj = KxJson.parseToJsonElement(gson.toJson(mergedRaw)).jsonObject
+    var (s, _) = DevelopParameterRegistry.patchSettingsFromJson(
+        cur = base,
+        args = kxObj,
+        filmStocks = BuiltinFilmStocks,
+        allowPortraitWarp = true,
+        maxSmooth = 1.0f,
+        strictEnums = true
+    )
+    obj.getIntOrNull("filmIndex")?.let { s = s.copy(filmIndex = it) }
+
     obj.getAsJsonObject("diyFrame")?.let { d ->
         var cfg = s.diyFrame
         d.getStringOrNull("backdrop")?.let { cfg = cfg.copy(backdrop = enumByName(it, "diyFrame.backdrop")) }
         d.getStringOrNull("aspect")?.let { cfg = cfg.copy(aspect = enumByName(it, "diyFrame.aspect")) }
-        d.getFloatOrNull("paddingFraction")?.let { cfg = cfg.copy(paddingFraction = it.coerceIn(0.02f, 0.18f)) }
-        d.getFloatOrNull("bottomBoost")?.let { cfg = cfg.copy(bottomBoost = it.coerceIn(0f, 0.22f)) }
-        d.getFloatOrNull("cornerRadiusFraction")?.let { cfg = cfg.copy(cornerRadiusFraction = it.coerceIn(0f, 0.08f)) }
+        d.getFloatOrNull("paddingFraction")?.takeIf { it.isFinite() }?.let { cfg = cfg.copy(paddingFraction = it.coerceIn(0.02f, 0.18f)) }
+        d.getFloatOrNull("bottomBoost")?.takeIf { it.isFinite() }?.let { cfg = cfg.copy(bottomBoost = it.coerceIn(0f, 0.22f)) }
+        d.getFloatOrNull("cornerRadiusFraction")?.takeIf { it.isFinite() }?.let { cfg = cfg.copy(cornerRadiusFraction = it.coerceIn(0f, 0.08f)) }
         d.getBoolOrNull("showShadow")?.let { cfg = cfg.copy(showShadow = it) }
         d.getBoolOrNull("showCamera")?.let { cfg = cfg.copy(showCamera = it) }
         d.getBoolOrNull("showExif")?.let { cfg = cfg.copy(showExif = it) }
@@ -1582,54 +1670,24 @@ private fun applySettingsOverrides(base: DevelopSettings, obj: JsonObject?): Dev
         }
         s = s.copy(diyFrame = cfg)
     }
-    obj.getAsJsonObject("adjustments")?.let { ao ->
-        var a = s.adjustments
-        ao.getFloatOrNull("brightness")?.let { a = a.copy(brightness = it.coerceIn(-1f, 1f)) }
-        ao.getFloatOrNull("brilliance")?.let { a = a.copy(brilliance = it.coerceIn(-1f, 1f)) }
-        ao.getFloatOrNull("contrast")?.let { a = a.copy(contrast = it.coerceIn(-1f, 1f)) }
-        ao.getFloatOrNull("saturation")?.let { a = a.copy(saturation = it.coerceIn(-1f, 1f)) }
-        ao.getFloatOrNull("vibrance")?.let { a = a.copy(vibrance = it.coerceIn(-1f, 1f)) }
-        ao.getFloatOrNull("highlights")?.let { a = a.copy(highlights = it.coerceIn(-1f, 1f)) }
-        ao.getFloatOrNull("shadows")?.let { a = a.copy(shadows = it.coerceIn(-1f, 1f)) }
-        ao.getFloatOrNull("whites")?.let { a = a.copy(whites = it.coerceIn(-1f, 1f)) }
-        ao.getFloatOrNull("blacks")?.let { a = a.copy(blacks = it.coerceIn(-1f, 1f)) }
-        ao.getFloatOrNull("clarity")?.let { a = a.copy(clarity = it.coerceIn(-1f, 1f)) }
-        ao.getFloatOrNull("fade")?.let { a = a.copy(fade = it.coerceIn(0f, 1f)) }
-        ao.getFloatOrNull("sharpness")?.let { a = a.copy(sharpness = it.coerceIn(0f, 1f)) }
-        ao.getFloatOrNull("chromaNoise")?.let { a = a.copy(chromaNoise = it.coerceIn(0f, 1f)) }
-        ao.getFloatOrNull("smooth")?.let { a = a.copy(smooth = it.coerceIn(0f, 1f)) }
-        ao.getFloatOrNull("slim")?.let { a = a.copy(slim = it.coerceIn(0f, 1f)) }
-        ao.getFloatOrNull("jawTrim")?.let { a = a.copy(jawTrim = it.coerceIn(0f, 1f)) }
-        ao.getFloatOrNull("waist")?.let { a = a.copy(waist = it.coerceIn(0f, 1f)) }
-        ao.getFloatOrNull("waistX")?.let { a = a.copy(waistX = it.coerceIn(0f, 1f)) }
-        ao.getFloatOrNull("waistY")?.let { a = a.copy(waistY = it.coerceIn(0f, 1f)) }
-        ao.getFloatOrNull("ratio")?.let { a = a.copy(ratio = it.coerceAtLeast(0f)) }
-        ao.getFloatOrNull("zoom")?.let { a = a.copy(zoom = it.coerceIn(1f, 3f)) }
-        ao.getFloatOrNull("x")?.let { a = a.copy(x = it.coerceIn(-1f, 1f)) }
-        ao.getFloatOrNull("y")?.let { a = a.copy(y = it.coerceIn(-1f, 1f)) }
-        ao.getFloatOrNull("frameX")?.let { a = a.copy(frameX = it.coerceIn(-1f, 1f)) }
-        ao.getFloatOrNull("frameY")?.let { a = a.copy(frameY = it.coerceIn(-1f, 1f)) }
-        ao.getFloatOrNull("frameZoom")?.let { a = a.copy(frameZoom = it.coerceIn(1f, 2.5f)) }
-        ao.get("liquifyStrokes")?.takeIf { it.isJsonArray }?.asJsonArray?.let { arr ->
-            val list = arr.mapNotNull { el ->
-                if (!el.isJsonObject) return@mapNotNull null
-                val o = el.asJsonObject
-                val sx = o.getFloatOrNull("startX") ?: return@mapNotNull null
-                val sy = o.getFloatOrNull("startY") ?: return@mapNotNull null
-                val ex = o.getFloatOrNull("endX") ?: return@mapNotNull null
-                val ey = o.getFloatOrNull("endY") ?: return@mapNotNull null
-                LiquifyStroke(
-                    startX = sx.coerceIn(0f, 1f), startY = sy.coerceIn(0f, 1f),
-                    endX = ex.coerceIn(0f, 1f), endY = ey.coerceIn(0f, 1f),
-                    radius = (o.getFloatOrNull("radius") ?: 0.08f).coerceIn(0.02f, 0.30f),
-                    strength = (o.getFloatOrNull("strength") ?: 0.65f).coerceIn(0.05f, 1.0f)
-                )
-            }.take(64)
-            a = a.copy(liquifyStrokes = list)
-        }
-        s = s.copy(adjustments = a)
+    obj.getAsJsonObject("adjustments")?.get("liquifyStrokes")?.takeIf { it.isJsonArray }?.asJsonArray?.let { arr ->
+        val list = arr.mapNotNull { el ->
+            if (!el.isJsonObject) return@mapNotNull null
+            val o = el.asJsonObject
+            val sx = o.getFloatOrNull("startX")?.takeIf { it.isFinite() } ?: return@mapNotNull null
+            val sy = o.getFloatOrNull("startY")?.takeIf { it.isFinite() } ?: return@mapNotNull null
+            val ex = o.getFloatOrNull("endX")?.takeIf { it.isFinite() } ?: return@mapNotNull null
+            val ey = o.getFloatOrNull("endY")?.takeIf { it.isFinite() } ?: return@mapNotNull null
+            LiquifyStroke(
+                startX = sx.coerceIn(0f, 1f), startY = sy.coerceIn(0f, 1f),
+                endX = ex.coerceIn(0f, 1f), endY = ey.coerceIn(0f, 1f),
+                radius = (o.getFloatOrNull("radius")?.takeIf { it.isFinite() } ?: 0.08f).coerceIn(0.02f, 0.30f),
+                strength = (o.getFloatOrNull("strength")?.takeIf { it.isFinite() } ?: 0.65f).coerceIn(0.05f, 1.0f)
+            )
+        }.take(64)
+        s = s.copy(adjustments = s.adjustments.copy(liquifyStrokes = list))
     }
-    return s
+    return DevelopParameterRegistry.sanitize(s)
 }
 
 private inline fun <reified E : Enum<E>> enumByName(name: String, field: String): E =
@@ -1715,6 +1773,38 @@ private fun errorResult(message: String): JsonObject = JsonObject().apply {
         })
     })
     addProperty("isError", true)
+}
+
+private fun callLiveBridge(path: String, body: JsonObject?): JsonObject {
+    val metaFile = File(File(dataRoot, "settings"), "live_bridge.json")
+    if (!metaFile.isFile) {
+        throw IllegalStateException("桌面版 CCD-Film GUI 当前未运行（未找到 live_bridge.json）。请先打开电脑版软件再调用实时画布工具。")
+    }
+    val meta = JsonParser.parseString(metaFile.readText(Charsets.UTF_8)).asJsonObject
+    val port = meta.get("port")?.asInt ?: error("live_bridge.json 缺少有效 port")
+    require(port in 1024..65535) { "非法桥接端口：$port" }
+    val token = meta.get("token")?.asString?.takeIf { it.length >= 16 } ?: error("live_bridge.json 缺少有效 token")
+    val url = "http://127.0.0.1:$port$path"
+    val (code, text) = runBlocking {
+        val resp = if (body != null) {
+            liveBridgeHttpClient.post(url) {
+                header("Authorization", "Bearer $token")
+                contentType(ContentType.Application.Json)
+                setBody(gson.toJson(body))
+            }
+        } else {
+            liveBridgeHttpClient.get(url) {
+                header("Authorization", "Bearer $token")
+            }
+        }
+        val raw = resp.bodyAsText()
+        require(raw.length <= 2 * 1024 * 1024) { "实时画布桥接响应体超限" }
+        resp.status.value to raw
+    }
+    if (code !in 200..299) {
+        throw IllegalStateException("实时画布桥接返回 HTTP $code: $text")
+    }
+    return if (text.isBlank()) JsonObject() else JsonParser.parseString(text).asJsonObject
 }
 
 private fun prop(type: String, description: String): JsonObject = JsonObject().apply {

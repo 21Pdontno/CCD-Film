@@ -93,8 +93,8 @@ struct Face {
         const float slimV = ease((below - 0.20f) / 0.42f) * (1.f - ease((below - 1.02f) / 0.46f));
         const float jawV  = ease((below - 0.72f) / 0.32f) * (1.f - ease((below - 1.22f) / 0.34f));
 
-        // Capped realistic human pull (flattering ~10-13% of half-face width at 100%, never alien)
-        const float pullNorm = std::min(0.155f, slim * 0.125f * slimV + jaw * 0.115f * jawV);
+        // Generous yet smooth C2 contour latitude (natural around 15-35%, pronounced up to 100%, rigid T-zone)
+        const float pullNorm = std::min(0.24f, slim * 0.19f * slimV + jaw * 0.18f * jawV);
         const float shiftPx = pullNorm * span * hBell * mouthGuard;
         if (shiftPx <= 1e-4f) return {};
 

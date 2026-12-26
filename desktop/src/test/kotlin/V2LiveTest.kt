@@ -1,5 +1,6 @@
-import com.google.gson.JsonArray
-import com.google.gson.JsonObject
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import com.lx3.mfilm.settings.optStr
 import com.lx3.mfilm.ai.*
 import com.lx3.mfilm.export.FrameMetadata
 import com.lx3.mfilm.export.FrameRenderer
@@ -94,17 +95,17 @@ fun main() = runBlocking {
             val (next, notes) = DarkroomChatAgent.patchSettingsFromJson(before, args, BuiltinFilmStocks)
             currentSettings = next
             val snap = store.saveSnapshot("c_${System.currentTimeMillis()}", render(next))
-            val lbl = args.get("commitLabel")?.takeIf { !it.isJsonNull }?.asString ?: notes.firstOrNull() ?: "调色"
+            val lbl = args.optStr("commitLabel") ?: notes.firstOrNull() ?: "调色"
             store.addSingleCommit(sess.id, activeKey, lbl, next, DarkroomVersionUtils.computeDiffChips(before, next), snap)
             return notes.joinToString(" · ") to true
         }
         override suspend fun proposeAbLooks(looks: JsonArray): Pair<String, List<LookProposal>> {
             val letters = listOf("A", "B", "C")
             val out = mutableListOf<LookProposal>()
-            for (i in 0 until minOf(3, looks.size())) {
-                val obj = looks[i].asJsonObject
-                val title = obj.get("title")?.asString ?: "方案${letters[i]}"
-                val sub = obj.get("subtitle")?.takeIf { !it.isJsonNull }?.asString.orEmpty()
+            for (i in 0 until minOf(3, looks.size)) {
+                val obj = looks[i] as? JsonObject ?: continue
+                val title = obj.optStr("title") ?: "方案${letters[i]}"
+                val sub = obj.optStr("subtitle").orEmpty()
                 val (s, _) = DarkroomChatAgent.patchSettingsFromJson(DevelopSettings(), obj, BuiltinFilmStocks)
                 val img = render(s)
                 ImageIO.write(img.toAwt(), "png", File(outDir, "look_${letters[i]}.png"))
@@ -113,14 +114,14 @@ fun main() = runBlocking {
             return "已洗出 ${out.size} 套试印小样" to out
         }
         override suspend fun proposeBatchPlan(args: JsonObject): Pair<String, BatchPlanProposal?> {
-            val title = args.get("title")?.takeIf { !it.isJsonNull }?.asString ?: "整组分类修"
-            val summary = args.get("summary")?.takeIf { !it.isJsonNull }?.asString ?: ""
-            val buckets = args.getAsJsonArray("buckets") ?: JsonArray()
+            val title = args.optStr("title") ?: "整组分类修"
+            val summary = args.optStr("summary") ?: ""
+            val buckets = (args["buckets"] as? JsonArray) ?: JsonArray(emptyList())
             val planMap = LinkedHashMap<String, BatchProposalItem>()
-            for (bi in 0 until buckets.size()) {
-                val b = buckets[bi].asJsonObject
-                val bName = b.get("name")?.asString ?: "分组"
-                val rule = b.get("matchRule")?.takeIf { !it.isJsonNull }?.asString?.uppercase().orEmpty()
+            for (bi in buckets.indices) {
+                val b = buckets[bi] as? JsonObject ?: continue
+                val bName = b.optStr("name") ?: "分组"
+                val rule = b.optStr("matchRule")?.uppercase().orEmpty()
                 for (item in items) {
                     val k = photoCatalogKey(item)
                     val m = metricsMap[k]!!
