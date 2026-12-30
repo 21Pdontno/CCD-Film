@@ -3,10 +3,10 @@ import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 
 plugins {
-    kotlin("jvm") version "2.0.21"
-    kotlin("plugin.serialization") version "2.0.21"
-    id("org.jetbrains.kotlin.plugin.compose") version "2.0.21"
-    id("app.cash.sqldelight") version "2.0.2"
+    alias(libs.plugins.kotlin.jvm)
+    alias(libs.plugins.kotlin.serialization)
+    alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.sqldelight)
     application
 }
 sqldelight {
@@ -19,47 +19,59 @@ sqldelight {
 }
 repositories { mavenCentral(); google() }
 dependencies {
-    implementation("org.jetbrains.compose.desktop:desktop-jvm-windows-x64:1.7.3")
-    implementation("org.jetbrains.compose.material3:material3-desktop:1.7.3")
-    implementation("org.jetbrains.compose.material:material-icons-extended-desktop:1.7.3")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.9.0")
-    implementation("com.google.code.gson:gson:2.10.1")
-    implementation("com.drewnoakes:metadata-extractor:2.19.0")
-    // Official Model Context Protocol Kotlin SDK matching Kotlin 2.0.21 (replaces hand-rolled JSON-RPC stdio server)
-    implementation("io.modelcontextprotocol:kotlin-sdk:0.4.0")
-    implementation("org.slf4j:slf4j-nop:2.0.16")
-    // TwelveMonkeys ImageIO plugins + Apache Commons Imaging (native JVM decode/encode & EXIF, eliminates Python bridge for JPEG/WebP/TIFF/BMP)
-    implementation("com.twelvemonkeys.imageio:imageio-core:3.15.3")
-    implementation("com.twelvemonkeys.imageio:imageio-jpeg:3.15.3")
-    implementation("com.twelvemonkeys.imageio:imageio-tiff:3.15.3")
-    implementation("com.twelvemonkeys.imageio:imageio-webp:3.15.3")
-    implementation("com.twelvemonkeys.imageio:imageio-bmp:3.15.3")
-    implementation("org.apache.commons:commons-imaging:1.0.0-alpha6")
-    // Multiplatform DataStore & Coil 3 for Desktop
-    implementation("androidx.datastore:datastore-preferences-core:1.1.4")
-    implementation("io.coil-kt.coil3:coil-compose:3.1.0")
-    // OpenCV native bindings for Windows x64 (replaces hand-rolled bilateral/denoise/resize/blur loops)
-    implementation("org.openpnp:opencv:4.9.0-0")
-    // Official ZXing core for standards-compliant QR codes on recipe share cards (Apache-2.0)
-    implementation("com.google.zxing:core:3.5.3")
-    // Mature open-source OpenAI/DeepSeek Kotlin SDK (streaming + reasoningContent + typed Function Calling) & Compose M3 Markdown
-    implementation("com.aallam.openai:openai-client:4.1.0")
-    implementation("io.ktor:ktor-client-okhttp:3.0.2")
-    implementation("io.ktor:ktor-client-content-negotiation:3.0.2")
-    implementation("io.ktor:ktor-serialization-kotlinx-json:3.0.2")
-    // Official Ktor embedded server (replaces hand-rolled com.sun.net.httpserver.HttpServer in LiveCanvasBridge & LanRelayServer)
-    implementation("io.ktor:ktor-server-cio:3.0.2")
-    implementation("io.ktor:ktor-server-content-negotiation:3.0.2")
-    implementation("io.ktor:ktor-server-rate-limit:3.0.2")
-    // Official SQLDelight SQLite driver (shares exact schema with Android)
-    implementation("app.cash.sqldelight:sqlite-driver:2.0.2")
-    implementation("app.cash.sqldelight:coroutines-extensions:2.0.2")
-    // Official JNA Platform for Windows DPAPI secret encryption (replaces plaintext Desktop API key storage)
-    implementation("net.java.dev.jna:jna-platform:5.19.1")
-    // Official AndroidX Collection LruCache (replaces hand-rolled O(n^2) Desktop LruCache)
-    implementation("androidx.collection:collection:1.4.5")
-    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
-    implementation("com.mikepenz:multiplatform-markdown-renderer-m3:0.29.0")
+    implementation(libs.compose.desktop.win64)
+    implementation(libs.compose.material3.desktop)
+    implementation(libs.compose.icons.desktop)
+    implementation(libs.compose.splitpane.desktop)
+    implementation(libs.kotlinx.coroutines.swing)
+    implementation(libs.gson)
+    implementation(libs.metadata.extractor)
+    implementation(libs.mcp.kotlin.sdk)
+    implementation(libs.slf4j.nop)
+    implementation(libs.twelvemonkeys.core)
+    implementation(libs.twelvemonkeys.jpeg)
+    implementation(libs.twelvemonkeys.tiff)
+    implementation(libs.twelvemonkeys.webp)
+    implementation(libs.twelvemonkeys.bmp)
+    implementation(libs.commons.imaging)
+    implementation(libs.datastore.preferences.core)
+    implementation(libs.coil.compose)
+    implementation(libs.opencv.desktop)
+    implementation(libs.zxing.core)
+    implementation(libs.openai.client)
+    implementation(libs.ktor.client.okhttp)
+    implementation(libs.ktor.client.content.negotiation)
+    implementation(libs.ktor.serialization.kotlinx.json)
+    implementation(libs.ktor.server.cio)
+    implementation(libs.ktor.server.content.negotiation)
+    implementation(libs.ktor.server.rate.limit)
+    implementation(libs.sqldelight.sqlite)
+    implementation(libs.sqldelight.coroutines)
+    implementation(libs.jna.platform)
+    implementation(libs.androidx.collection)
+    implementation(libs.kotlinx.serialization.json)
+    implementation(libs.markdown.renderer.m3)
+
+    // Official JUnit 5 + Coroutines Test suite
+    testImplementation(platform(libs.junit.bom))
+    testImplementation(libs.junit.jupiter)
+    testRuntimeOnly(libs.junit.platform.launcher)
+    testImplementation(libs.kotlinx.coroutines.test)
+}
+
+tasks.test {
+    useJUnitPlatform()
+    val dist = layout.buildDirectory.get().asFile
+    systemProperty("ccd.home", dist.absolutePath)
+    systemProperty("ccd.data", dist.resolve("junit-data").absolutePath)
+    systemProperty("ccd.output", dist.resolve("junit-output").absolutePath)
+    systemProperty("java.library.path", dist.resolve("native").absolutePath)
+    environment("PATH", dist.resolve("native").absolutePath + ";" + System.getenv("PATH"))
+    jvmArgs("-Dfile.encoding=UTF-8")
+    maxHeapSize = "3g"
+    testLogging {
+        events("passed", "skipped", "failed")
+    }
 }
 application { mainClass.set("DesktopKt") }
 val shared = file("../app/src/main/java/com/lx3/mfilm")

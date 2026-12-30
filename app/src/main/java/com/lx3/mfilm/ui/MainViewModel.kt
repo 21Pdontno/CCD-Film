@@ -3546,6 +3546,18 @@ class MainViewModel @JvmOverloads constructor(application: Application, autoConn
         triggerRender()
     }
 
+    /** Restore a photo's previously persisted DevelopSettings without polluting Undo/Redo history. */
+    fun restoreSettingsWithoutUndo(settings: DevelopSettings) {
+        val cur = _editorState.value
+        if (settings == cur.settings) return
+        _editorState.value = cur.copy(
+            settings = settings,
+            canUndo = undoStack.isNotEmpty(),
+            canRedo = redoStack.isNotEmpty()
+        )
+        triggerRender()
+    }
+
     fun resetAdjustments() {
         val cur = _editorState.value
         val next = DevelopSettings(

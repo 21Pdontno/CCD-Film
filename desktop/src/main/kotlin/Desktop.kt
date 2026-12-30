@@ -49,6 +49,7 @@ fun main(args: Array<String>) {
                 }
                 controller.persist()
                 vm.onCleared()
+                runCatching { log.flush(); log.close() }
                 exitApplication()
             },
             title = if (legacyMode) "CCD-Film · 精简/视频模式" else "CCD-Film Studio",
@@ -91,6 +92,8 @@ fun main(args: Array<String>) {
                         controller.showExportDialog = false
                         controller.showDeleteDialog = false
                         controller.showSettingsDialog = false
+                        controller.showAiOptimizeDialog = false
+                        controller.showAiCommandDialog = false
                         controller.showLanRelayDialog = false
                         controller.showShortcutsDialog = false
                         true

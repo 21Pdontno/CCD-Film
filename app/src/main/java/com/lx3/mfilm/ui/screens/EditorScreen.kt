@@ -1473,7 +1473,8 @@ private fun FilmRollDockPanel(
                             .springBounceClick {
                                 if (isCcdMode) {
                                     onSelectCategory(FilmCategory.ALL)
-                                    if (state.settings.filmIndex >= 32) {
+                                    val isCurrentlyCcd = filmStocks.firstOrNull { it.index == state.settings.filmIndex }?.isCcd == true
+                                    if (isCurrentlyCcd) {
                                         filmStocks.firstOrNull { !it.isCcd }?.let { onSelectFilm(it.index) }
                                     }
                                 }
@@ -1491,7 +1492,8 @@ private fun FilmRollDockPanel(
                             .springBounceClick {
                                 if (!isCcdMode) {
                                     onSelectCategory(FilmCategory.CCD)
-                                    if (state.settings.filmIndex < 32) {
+                                    val isCurrentlyCcd = filmStocks.firstOrNull { it.index == state.settings.filmIndex }?.isCcd == true
+                                    if (!isCurrentlyCcd) {
                                         filmStocks.firstOrNull { it.isCcd }?.let { onSelectFilm(it.index) }
                                     }
                                 }
